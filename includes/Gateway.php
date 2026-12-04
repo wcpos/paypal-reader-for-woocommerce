@@ -278,7 +278,7 @@ class Gateway extends \WC_Payment_Gateway {
 
     /**
      * Warn admins when the CI-only mock reader path is active (via the
-     * PRWC_USE_MOCK_READER constant or filter). Catches the common foot-gun
+     * PRWC_USE_MOCK_READER constant, outside production). Catches the common foot-gun
      * of leaving the constant defined when promoting wp-config from a
      * dev/CI environment to staging or production.
      *
@@ -297,7 +297,7 @@ class Gateway extends \WC_Payment_Gateway {
         echo '<div class="notice notice-warning"><p><strong>'
             . esc_html__('PayPal Reader: mock reader is active.', 'paypal-reader-for-woocommerce')
             . '</strong> '
-            . esc_html__('PRWC_USE_MOCK_READER is defined in wp-config.php, so no real reader payments will be processed. Remove that constant before going live.', 'paypal-reader-for-woocommerce')
+            . esc_html__('PRWC_USE_MOCK_READER is defined in wp-config.php, so PayPal Reader orders are marked paid without any card payment. Remove that constant before going live.', 'paypal-reader-for-woocommerce')
             . '</p></div>';
     }
 
