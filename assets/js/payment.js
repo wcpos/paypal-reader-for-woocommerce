@@ -18,13 +18,6 @@
   let pollTimer = null;
   let socket = null;
 
-  if (config.testMode) {
-    const badge = document.createElement('span');
-    badge.className = 'paypal-reader-terminal__test-badge';
-    badge.textContent = strings.testMode || 'TEST MODE';
-    root.insertBefore(badge, root.firstChild);
-  }
-
   function log(message) {
     if (!logNode) return;
     logNode.textContent += `[${new Date().toLocaleTimeString()}] ${message}\n`;

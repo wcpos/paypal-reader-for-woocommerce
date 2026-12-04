@@ -15,42 +15,15 @@ class Settings {
     }
 
     /**
-     * Returns the active mode: 'mock', 'test', or 'live'.
+     * Returns the active mode: 'mock' or 'live'.
      *
      * - 'mock' is a CI/CD-only path, activated via the PRWC_USE_MOCK_READER
      *   constant or the paypal_reader_for_woocommerce_use_mock_reader filter.
      *   It is never surfaced in the merchant-facing admin UI.
-     * - 'test' is the standard merchant test mode (test_mode checkbox on, or
-     *   checkbox off but no Zettle credentials configured yet).
-     * - 'live' requires the test_mode checkbox to be off AND Zettle
-     *   credentials to be present.
+     * - 'live' otherwise. There is no Zettle sandbox: every non-mock payment goes to Zettle's production endpoints. A stored test_mode option from older versions is ignored.
      */
     public static function get_mode(?array $settings = null): string {
-        if (self::use_mock_reader()) {
-            return 'mock';
-        }
-
-        $settings = $settings ?? self::get_gateway_settings();
-
-        if (self::is_test_mode($settings)) {
-            return 'test';
-        }
-
-        $client_id = trim((string) ($settings['client_id'] ?? ''));
-        $assertion = trim((string) ($settings['assertion'] ?? ''));
-
-        if ($client_id !== '' && $assertion !== '') {
-            return 'live';
-        }
-
-        return 'test';
-    }
-
-    public static function is_test_mode(?array $settings = null): bool {
-        $settings = $settings ?? self::get_gateway_settings();
-        $value = $settings['test_mode'] ?? 'yes';
-
-        return $value === 'yes' || $value === true || $value === 1 || $value === '1';
+        return self::use_mock_reader() ? 'mock' : 'live';
     }
 
     public static function use_mock_reader(): bool {
