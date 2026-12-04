@@ -6,7 +6,7 @@ PayPal Reader integration for WooCommerce / WCPOS.
 
 1. Install and activate the plugin in WordPress with WooCommerce.
 2. Go to `WooCommerce > Settings > Payments > PayPal Reader`.
-3. Enable the gateway, leave **Test mode** on, and enter your Zettle **Client ID** and **Assertion** (JWT) from the Zettle Developer Portal.
+3. Enable the gateway and enter your Zettle **Client ID** and **Assertion** (JWT) from the Zettle Developer Portal.
 4. Save, then scroll to **Paired readers** at the bottom of the settings screen.
 
 ## Pairing a reader
@@ -24,7 +24,7 @@ PayPal Reader integration for WooCommerce / WCPOS.
 4. Tap/insert the card on the reader. When the reader reports `COMPLETED`, the server verifies the amount against the order total, records the Zettle `CARD_PAYMENT_UUID`, and the order is placed automatically.
 5. **Cancel payment** sends a cancel request to the reader over the same WebSocket.
 
-To go live, disable **Test mode** and swap your Zettle test merchant credentials for production ones. The endpoints and flow are identical — only the merchant account differs.
+There is no test mode or Zettle sandbox: the plugin always talks to Zettle's production endpoints, so every reader payment charges the card.
 
 ### CI / automated testing (mock reader)
 
@@ -38,7 +38,7 @@ define( 'PRWC_MOCK_CANCEL_BEHAVIOR', 'canceled' ); // or 'too_late'
 
 The constant is honoured only when `WP_ENVIRONMENT_TYPE` is not `production` (WordPress treats an unset value as `production`), and no filter can switch the mock on. While it is on, every WooCommerce admin sees a warning on every admin page.
 
-The mock path is intentionally hidden from the admin UI — merchants should use **Test mode** against a real Zettle test merchant account, not the mock.
+The mock path is intentionally hidden from the admin UI and is never for merchants.
 
 ## Local disposable WordPress smoke test
 

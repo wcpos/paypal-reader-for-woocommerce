@@ -15,7 +15,7 @@ class Gateway extends \WC_Payment_Gateway {
     public function __construct() {
         $this->id                 = 'paypal_reader_for_woocommerce';
         $this->method_title       = __('PayPal Reader', 'paypal-reader-for-woocommerce');
-        $this->method_description = __('Accept in-person card payments using a PayPal Reader (Zettle). Enable Test mode while verifying with your Zettle developer merchant account, then disable to go live.', 'paypal-reader-for-woocommerce');
+        $this->method_description = __('Accept in-person card payments using a PayPal Reader (Zettle).', 'paypal-reader-for-woocommerce');
         $this->has_fields         = true;
 
         $this->init_form_fields();
@@ -51,13 +51,6 @@ class Gateway extends \WC_Payment_Gateway {
                 'title' => __('Description', 'paypal-reader-for-woocommerce'),
                 'type' => 'textarea',
                 'default' => __('Pay in person using PayPal Reader.', 'paypal-reader-for-woocommerce'),
-            ],
-            'test_mode' => [
-                'title' => __('Test mode', 'paypal-reader-for-woocommerce'),
-                'type' => 'checkbox',
-                'label' => __('Enable Test mode', 'paypal-reader-for-woocommerce'),
-                'default' => 'yes',
-                'description' => __('Use the credentials from your Zettle developer merchant account while Test mode is enabled. Disable to take live payments.', 'paypal-reader-for-woocommerce'),
             ],
             'client_id' => [
                 'title' => __('Zettle Client ID', 'paypal-reader-for-woocommerce'),
@@ -209,7 +202,6 @@ class Gateway extends \WC_Payment_Gateway {
                 'cashierToken' => $cashier_token,
                 'amount' => (int) round(((float) $order->get_total()) * 100),
                 'currency' => $order->get_currency(),
-                'testMode' => Settings::is_test_mode(),
                 'strings' => [
                     'loadingReaders'    => __('Loading readers…', 'paypal-reader-for-woocommerce'),
                     'noReaders'         => __('No readers paired yet. Ask the store admin to pair one in WooCommerce → Settings → Payments → PayPal Reader.', 'paypal-reader-for-woocommerce'),
@@ -222,7 +214,6 @@ class Gateway extends \WC_Payment_Gateway {
                     'paymentCanceled'   => __('Payment canceled.', 'paypal-reader-for-woocommerce'),
                     'paymentFailed'     => __('Payment failed.', 'paypal-reader-for-woocommerce'),
                     'selectReader'      => __('Select a reader first.', 'paypal-reader-for-woocommerce'),
-                    'testMode'          => __('TEST MODE', 'paypal-reader-for-woocommerce'),
                 ],
             ]
         );
@@ -330,8 +321,7 @@ class Gateway extends \WC_Payment_Gateway {
     }
 
     public function is_available(): bool {
-        // Settings::get_mode() already enforces credential presence before
-        // returning 'live', so we do not re-check credentials here.
+        // Missing Zettle credentials surface as an error when the reader list loads.
         return parent::is_available();
     }
 }
