@@ -17,8 +17,8 @@ class Settings {
     /**
      * Returns the active mode: 'mock' or 'live'.
      *
-     * - 'mock' is a CI/CD-only path, activated via the PRWC_USE_MOCK_READER
-     *   constant or the paypal_reader_for_woocommerce_use_mock_reader filter.
+     * - 'mock' is a CI/CD-only path, activated only by the PRWC_USE_MOCK_READER
+     *   constant and never when the environment type is production.
      *   It is never surfaced in the merchant-facing admin UI.
      * - 'live' otherwise. There is no Zettle sandbox: every non-mock payment goes to Zettle's production endpoints. A stored test_mode option from older versions is ignored.
      */
@@ -31,16 +31,13 @@ class Settings {
         // "no", or "off" are not treated as truthy. Config tooling that
         // injects wp-config constants as strings is a common source of
         // accidentally-enabled mock mode in staging/prod.
-        $enabled = false;
-        if (defined('PRWC_USE_MOCK_READER')) {
-            $enabled = filter_var(constant('PRWC_USE_MOCK_READER'), FILTER_VALIDATE_BOOLEAN);
+        if (!defined('PRWC_USE_MOCK_READER') || !filter_var(constant('PRWC_USE_MOCK_READER'), FILTER_VALIDATE_BOOLEAN)) {
+            return false;
         }
 
-        if (function_exists('apply_filters')) {
-            $enabled = (bool) apply_filters('paypal_reader_for_woocommerce_use_mock_reader', $enabled);
-        }
-
-        return (bool) $enabled;
+        // Mock mode marks orders paid with no card payment, so it is never honoured in production.
+        // wp_get_environment_type() is 'production' whenever WP_ENVIRONMENT_TYPE is unset.
+        return function_exists('wp_get_environment_type') && wp_get_environment_type() !== 'production';
     }
 
     public static function get_mock_reader_name(?array $settings = null): string {
