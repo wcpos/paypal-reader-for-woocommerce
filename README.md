@@ -31,9 +31,12 @@ To go live, disable **Test mode** and swap your Zettle test merchant credentials
 For CI runs and automated tests where no physical or test reader is available, add the following to `wp-config.php` to activate the in-memory mock reader:
 
 ```php
+define( 'WP_ENVIRONMENT_TYPE', 'local' );
 define( 'PRWC_USE_MOCK_READER', true );
 define( 'PRWC_MOCK_CANCEL_BEHAVIOR', 'canceled' ); // or 'too_late'
 ```
+
+The constant is honoured only when `WP_ENVIRONMENT_TYPE` is not `production` (WordPress treats an unset value as `production`), and no filter can switch the mock on. While it is on, every WooCommerce admin sees a warning on every admin page.
 
 The mock path is intentionally hidden from the admin UI — merchants should use **Test mode** against a real Zettle test merchant account, not the mock.
 

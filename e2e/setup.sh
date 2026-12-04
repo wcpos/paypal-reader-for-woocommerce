@@ -31,6 +31,7 @@ else
 fi
 
 echo "Enabling mock reader path via wp-config constants (CI/CD only)..."
+wp config set WP_ENVIRONMENT_TYPE local --type=constant --path=/var/www/html >/dev/null
 wp config set PRWC_USE_MOCK_READER true --raw --type=constant --path=/var/www/html >/dev/null
 wp config set PRWC_MOCK_CANCEL_BEHAVIOR "$MOCK_CANCEL_BEHAVIOR" --type=constant --path=/var/www/html >/dev/null
 
