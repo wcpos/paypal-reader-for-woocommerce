@@ -67,7 +67,11 @@ ORDER_PAY_URL="$BASE_URL/checkout/order-pay/$ORDER_ID/?pay_for_order=true&key=$O
 
 echo "Fetching order-pay page: $ORDER_PAY_URL"
 PAGE_HTML=$(curl -fsSL "$ORDER_PAY_URL")
-[[ "$PAGE_HTML" == *paypal-reader-terminal* ]]
+if [[ "$PAGE_HTML" == *paypal-reader-terminal* ]]; then
+  echo "Gateway must not be offered on the web checkout" >&2
+  exit 1
+fi
+echo "Storefront order-pay page has no PayPal Reader terminal"
 [[ "$PAGE_HTML" == *paypalReaderData* ]]
 [[ "$PAGE_HTML" == *"${BASE_URL}/wp-content/plugins/paypal-reader-for-woocommerce/assets/js/payment.js"* ]]
 
@@ -212,6 +216,7 @@ $result = $gateway->process_payment($order_id);
 $order = wc_get_order($order_id);
 echo wp_json_encode(array(
     "result" => $result,
+    "available_outside_pos" => $gateway->is_available(),
     "order_status" => $order ? $order->get_status() : null,
     "payment_state" => $order ? $order->get_meta("_prwc_payment_state") : null,
     "transaction_id" => $order ? $order->get_transaction_id() : null,
@@ -219,6 +224,7 @@ echo wp_json_encode(array(
 ' --path=/var/www/html)
 
 echo "$PROCESS_JSON"
+printf '%s' "$PROCESS_JSON" | python3 -c 'import sys, json; data=json.load(sys.stdin); assert data["available_outside_pos"] is False; print("Gateway not offered outside WCPOS")'
 
 case "$SCENARIO" in
   complete|too-late-cancel)
@@ -228,5 +234,19 @@ case "$SCENARIO" in
     printf '%s' "$PROCESS_JSON" | python3 -c 'import sys, json; data=json.load(sys.stdin); assert data["result"]["result"] == "failure"; assert data["payment_state"] == "canceled"; print("Gateway cancel-path verification verified")'
     ;;
 esac
+
+CLAIM_JSON=$("${COMPOSE[@]}" run --rm --entrypoint wp wp-cli eval '
+global $wpdb;
+$handler = new WCPOS\WooCommercePOS\PayPalReader\AjaxHandler();
+$claim = new ReflectionMethod($handler, "claim_card_payment");
+$claim->setAccessible(true);
+$uuid = "smoke-" . wp_generate_password(8, false);
+$first = $claim->invoke($handler, $uuid, 101);
+$other = $claim->invoke($handler, $uuid, 202);
+$retry = $claim->invoke($handler, $uuid, 101);
+$wpdb->delete($wpdb->options, array("option_name" => "prwc_card_payment_" . sha1($uuid)));
+echo wp_json_encode(array("first" => $first, "other" => $other, "retry" => $retry));
+' --path=/var/www/html)
+printf '%s' "$CLAIM_JSON" | python3 -c 'import sys, json; data=json.load(sys.stdin); assert data["first"] == data["other"] == data["retry"] == 101, data; print("Card payment claim verified on the real database")'
 
 echo "Smoke test completed successfully."

@@ -2,7 +2,7 @@
 /**
  * Calls AjaxHandler::confirm_payment or cancel_payment in live mode for order 21, in its own PHP process.
  * Usage: php confirm-payment-live.php <caller>
- * Prints {"success":bool,"saved":bool,"completed":bool,"canceled":bool} as JSON.
+ * Prints the response status, order changes, notes and claim as JSON.
  */
 
 declare(strict_types=1);
@@ -12,6 +12,35 @@ namespace {
     $GLOBALS['prwc_json'] = null;
     $GLOBALS['prwc_saved'] = false;
     $GLOBALS['prwc_meta_updates'] = [];
+    $GLOBALS['prwc_notes'] = [];
+    $GLOBALS['prwc_add_option_called'] = false;
+
+    $wpdb = new class {
+        public $options = 'wp_options';
+        public $store = [];
+        public function prepare($query, ...$args) { return [$query, $args]; }
+        public function query($prepared) {
+            [$query, $args] = $prepared;
+            if (strpos($query, 'INSERT IGNORE') !== 0) {
+                throw new \RuntimeException('Expected INSERT IGNORE');
+            }
+            if ($GLOBALS['prwc_caller'] === 'claim_db_error') {
+                return false;
+            }
+            if (isset($this->store[$args[0]])) {
+                return 0;
+            }
+            $this->store[$args[0]] = $args[1];
+            return 1;
+        }
+        public function get_var($prepared) { return $this->store[$prepared[1][0]] ?? null; }
+    };
+    $claim_name = 'prwc_card_payment_' . sha1('u-1');
+    if ($GLOBALS['prwc_caller'] === 'claimed_elsewhere') {
+        $wpdb->store[$claim_name] = '22';
+    } elseif ($GLOBALS['prwc_caller'] === 'claimed_same') {
+        $wpdb->store[$claim_name] = '21';
+    }
 
     class WP_Error {
         public function get_error_message(): string { return 'error'; }
@@ -29,6 +58,7 @@ namespace {
         ];
         public function __construct(int $id) {
             $this->id = $id;
+            $this->meta['_prwc_started_at'] = (string) (time() - 60);
             if ($GLOBALS['prwc_caller'] === 'no_start') {
                 $this->meta['_prwc_payment_state'] = '';
                 unset($this->meta['_prwc_internal_trace_id']);
@@ -36,6 +66,10 @@ namespace {
                 $this->meta['_prwc_payment_state'] = 'completed';
             } elseif ($GLOBALS['prwc_caller'] === 'no_trace_both') {
                 unset($this->meta['_prwc_internal_trace_id']);
+            } elseif ($GLOBALS['prwc_caller'] === 'stale') {
+                $this->meta['_prwc_started_at'] = (string) (time() - 901);
+            } elseif ($GLOBALS['prwc_caller'] === 'no_started_at') {
+                unset($this->meta['_prwc_started_at']);
             }
         }
         public function get_id(): int { return $this->id; }
@@ -47,13 +81,14 @@ namespace {
             $GLOBALS['prwc_meta_updates'][] = [$key, $value];
             $this->meta[$key] = $value;
         }
-        public function add_order_note($note): void {}
+        public function add_order_note($note): void { $GLOBALS['prwc_notes'][] = $note; }
         public function save(): void { $GLOBALS['prwc_saved'] = true; }
     }
     class PrwcStop extends \Exception {}
 
     function __($text, $domain = null) { return $text; }
     function add_action(...$args): void {}
+    function add_option(...$args): bool { $GLOBALS['prwc_add_option_called'] = true; return true; }
     function absint($value): int { return abs((int) $value); }
     function check_ajax_referer(...$args) { return 1; }
     function wp_unslash($value) { return is_string($value) ? stripslashes($value) : $value; }
@@ -103,7 +138,10 @@ namespace {
         'internal_trace_id' => 'prwc-21-TRACE',
         'result' => json_encode([
             'resultStatus' => $caller === 'lowercase_completed' ? 'completed' : 'COMPLETED',
-            'resultPayload' => ['amount' => $caller === 'total_changed' ? 1200 : ($caller === 'reported_mismatch' ? 900 : 1000), 'CARD_PAYMENT_UUID' => 'u-1'],
+            'resultPayload' => [
+                'amount' => $caller === 'total_changed' ? 1200 : ($caller === 'reported_mismatch' ? 900 : 1000),
+                'CARD_PAYMENT_UUID' => $caller === 'empty_uuid' ? '' : ($caller === 'array_uuid' ? ['x'] : 'u-1'),
+            ],
         ]),
     ];
     if (!in_array($caller, ['key_only', 'cookie_cashier', 'cancel_key_only'], true)) {
@@ -131,10 +169,17 @@ namespace {
     }
 
     $json = $GLOBALS['prwc_json'];
+    $writes = array_column($GLOBALS['prwc_meta_updates'], 1, 0);
     echo json_encode([
         'success' => is_array($json) && $json['success'] === true,
+        'error' => is_array($json) && $json['success'] === false ? $json['data'] : null,
         'saved' => $GLOBALS['prwc_saved'],
         'completed' => in_array(['_prwc_payment_state', 'completed'], $GLOBALS['prwc_meta_updates'], true),
         'canceled' => in_array(['_prwc_payment_state', 'canceled'], $GLOBALS['prwc_meta_updates'], true),
+        'state' => $writes['_prwc_payment_state'] ?? null,
+        'verification' => $writes['_prwc_verification'] ?? null,
+        'notes' => $GLOBALS['prwc_notes'],
+        'claim' => $wpdb->store[$claim_name] ?? null,
+        'add_option_called' => $GLOBALS['prwc_add_option_called'],
     ]);
 }

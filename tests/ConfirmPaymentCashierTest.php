@@ -47,18 +47,77 @@ return [
         $refused($confirm('paid'), 'paid');
     },
     'confirm payment: a changed order total is refused even when the reported amount matches' => function () use ($confirm, $refused): void {
-        $refused($confirm('total_changed'), 'total changed', false);
+        $result = $confirm('total_changed');
+        $refused($result, 'total changed', false);
+        assert_same('amount_mismatch', $result['state']);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
+        assert_true(strpos(implode("\n", $result['notes']), 'u-1') !== false);
     },
     'confirm payment: a valid cashier token completes the matching attempt' => function () use ($confirm): void {
         $r = $confirm('valid_token');
         assert_same(true, $r['success'] ?? null);
         assert_same(true, $r['completed'] ?? null);
+        assert_same('till_confirmed', $r['verification']);
+        assert_same(['PayPal Reader payment confirmed at the till. Not verified with PayPal.'], $r['notes']);
+        assert_same('21', $r['claim']);
+        assert_same(false, $r['add_option_called']);
+    },
+    'confirm payment: stale attempt expires' => function () use ($confirm, $refused): void {
+        $result = $confirm('stale');
+        $refused($result, 'stale', false);
+        assert_same('expired', $result['state']);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
+        assert_true(strpos(implode("\n", $result['notes']), 'u-1') !== false);
+    },
+    'confirm payment: no_started_at expires' => function () use ($confirm, $refused): void {
+        $result = $confirm('no_started_at');
+        $refused($result, 'no_started_at', false);
+        assert_same('expired', $result['state']);
+    },
+    'confirm payment: empty_uuid is refused without a claim' => function () use ($confirm, $refused): void {
+        $result = $confirm('empty_uuid');
+        $refused($result, 'empty_uuid', false);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
+        assert_same('missing_payment_id', $result['state']);
+        assert_same(null, $result['claim']);
+    },
+    'confirm payment: array_uuid is refused without a claim' => function () use ($confirm, $refused): void {
+        $result = $confirm('array_uuid');
+        $refused($result, 'array_uuid', false);
+        assert_same('missing_payment_id', $result['state']);
+        assert_same(null, $result['claim']);
+    },
+    'confirm payment: claimed_elsewhere preserves the first order' => function () use ($confirm, $refused): void {
+        $result = $confirm('claimed_elsewhere');
+        $refused($result, 'claimed_elsewhere', false);
+        assert_same('duplicate_payment', $result['state']);
+        assert_same('22', $result['claim']);
+        assert_true(strpos(implode("\n", $result['notes']), 'order #22') !== false);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
+    },
+    'confirm payment: claim_db_error leaves the attempt unchanged' => function () use ($confirm, $refused): void {
+        $result = $confirm('claim_db_error');
+        $refused($result, 'claim_db_error', false);
+        assert_same(null, $result['state']);
+        assert_same(false, $result['saved']);
+        assert_same(null, $result['claim']);
+        assert_true(strpos(implode("\n", $result['notes']), 'could not be recorded') !== false);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
+    },
+    'confirm payment: claimed_same allows a retry' => function () use ($confirm): void {
+        $result = $confirm('claimed_same');
+        assert_same(true, $result['success']);
+        assert_same('21', $result['claim']);
     },
     'confirm payment: a logged-in user WCPOS lets edit the order confirms the matching attempt' => function () use ($confirm): void {
         assert_same(true, $confirm('cookie_cashier')['success'] ?? null);
     },
     'confirm payment: a mismatched reported amount is refused' => function () use ($confirm, $refused): void {
-        $refused($confirm('reported_mismatch'), 'reported mismatch', false);
+        $result = $confirm('reported_mismatch');
+        $refused($result, 'reported mismatch', false);
+        assert_same('amount_mismatch', $result['state']);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
+        assert_true(strpos(implode("\n", $result['notes']), 'u-1') !== false);
     },
     'confirm payment: missing stored and posted traces are refused without writes' => function () use ($confirm, $refused): void {
         $refused($confirm('no_trace_both'), 'no trace both');

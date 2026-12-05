@@ -173,7 +173,7 @@
       setStatus(strings.paymentComplete || 'Payment complete. Submitting order…');
       setTimeout(submitCheckout, 400);
     } catch (error) {
-      setStatus(`${strings.paymentFailed || 'Payment failed.'} ${error.message}`);
+      setStatus(error.message || strings.paymentFailed || 'Payment failed.');
       resetButtons();
     }
   }
