@@ -321,7 +321,9 @@ class Gateway extends \WC_Payment_Gateway {
     }
 
     public function is_available(): bool {
-        // Missing Zettle credentials surface as an error when the reader list loads.
-        return parent::is_available();
+        // The payment is cashier-attested, so the gateway is POS only (front desk ruling, 5 Dec 2026).
+        $pos = function_exists('wcpos_request') ? wcpos_request()
+            : (function_exists('woocommerce_pos_request') && woocommerce_pos_request());
+        return $pos && parent::is_available();
     }
 }

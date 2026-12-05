@@ -12,6 +12,8 @@ use WCPOS\WooCommercePOS\PayPalReader\Services\ReaderSessionService;
 use WCPOS\WooCommercePOS\PayPalReader\Services\ZettleApiClient;
 
 class AjaxHandler {
+    private const CONFIRM_WINDOW = 900; // 15 minutes; front desk ruling, 5 Dec 2026.
+
     public function __construct() {
         if (!function_exists('add_action')) {
             return;
@@ -108,6 +110,7 @@ class AjaxHandler {
             $order->update_meta_data('_prwc_reader_id', $reader_id);
             $order->update_meta_data('_prwc_payment_state', 'pending');
             $order->update_meta_data('_prwc_started_amount', $amount);
+            $order->update_meta_data('_prwc_started_at', time());
             $order->save();
             $order->add_order_note(sprintf('PayPal Reader: started mock payment attempt %s on %s', $attempt['attempt_id'], $reader_id));
 
@@ -134,6 +137,7 @@ class AjaxHandler {
         $order->update_meta_data('_prwc_internal_trace_id', $internal_trace_id);
         $order->update_meta_data('_prwc_payment_state', 'pending');
         $order->update_meta_data('_prwc_started_amount', $amount);
+        $order->update_meta_data('_prwc_started_at', time());
         $order->save();
         $order->add_order_note(sprintf('PayPal Reader: started live payment on reader %s (trace %s)', $reader_id, $internal_trace_id));
 
@@ -218,14 +222,43 @@ class AjaxHandler {
             return;
         }
 
+        $started_at = (int) $order->get_meta('_prwc_started_at');
+        if ($started_at <= 0 || time() - $started_at > self::CONFIRM_WINDOW) {
+            $order->update_meta_data('_prwc_payment_state', 'expired');
+            $order->save();
+            $order->add_order_note('PayPal Reader: the payment attempt is older than 15 minutes; not marked paid.');
+            wp_send_json_error(__('This payment attempt has expired. Start a new payment.', 'paypal-reader-for-woocommerce'));
+            return;
+        }
+
         $card_payment_uuid = (string) ($payload['CARD_PAYMENT_UUID'] ?? $payload['cardPaymentUUID'] ?? '');
+        if ($card_payment_uuid === '' || strlen($card_payment_uuid) > 128) {
+            $order->update_meta_data('_prwc_payment_state', 'missing_payment_id');
+            $order->save();
+            $order->add_order_note('PayPal Reader: the reader reported no usable card payment id; not marked paid. Check the payment in Zettle.');
+            wp_send_json_error(__('The reader reported no card payment id.', 'paypal-reader-for-woocommerce'));
+            return;
+        }
+
+        $holder = $this->claim_card_payment($card_payment_uuid, (int) $order->get_id());
+        if ($holder !== (int) $order->get_id()) {
+            $order->update_meta_data('_prwc_payment_state', 'duplicate_payment');
+            $order->save();
+            $order->add_order_note($holder > 0
+                ? sprintf('PayPal Reader: card payment %s is already recorded on order #%d; not marked paid.', $card_payment_uuid, $holder)
+                : sprintf('PayPal Reader: card payment %s could not be recorded; not marked paid.', $card_payment_uuid));
+            wp_send_json_error(__('This card payment is already recorded on another order.', 'paypal-reader-for-woocommerce'));
+            return;
+        }
+
         $tracking_id = (string) ($payload['trackingId'] ?? '');
 
         $order->update_meta_data('_prwc_payment_state', 'completed');
         $order->update_meta_data('_prwc_card_payment_uuid', $card_payment_uuid);
         $order->update_meta_data('_prwc_tracking_id', $tracking_id);
+        $order->update_meta_data('_prwc_verification', 'till_confirmed');
         $order->save();
-        $order->add_order_note(sprintf('PayPal Reader: payment completed (card_payment_uuid=%s)', $card_payment_uuid ?: 'n/a'));
+        $order->add_order_note('PayPal Reader payment confirmed at the till. Not verified with PayPal.');
 
         wp_send_json_success([
             'state' => 'completed',
@@ -343,6 +376,21 @@ class AjaxHandler {
         }
 
         wp_send_json_success(['linkId' => $link_id]);
+    }
+
+    /** add_option() can overwrite a racing claim; INSERT IGNORE preserves the first order. */
+    private function claim_card_payment(string $uuid, int $order_id): int {
+        global $wpdb;
+        $name = 'prwc_card_payment_' . sha1($uuid);
+        $inserted = $wpdb->query($wpdb->prepare(
+            "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+            $name,
+            (string) $order_id
+        ));
+        if ($inserted === 1) {
+            return $order_id;
+        }
+        return (int) $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name));
     }
 
     private function reader_links_service(): ReaderLinksService {

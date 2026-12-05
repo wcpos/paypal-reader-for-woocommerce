@@ -53,6 +53,38 @@ return [
         $r = $confirm('valid_token');
         assert_same(true, $r['success'] ?? null);
         assert_same(true, $r['completed'] ?? null);
+        assert_same('till_confirmed', $r['verification']);
+        assert_same(['PayPal Reader payment confirmed at the till. Not verified with PayPal.'], $r['notes']);
+        assert_same('21', $r['claim']);
+        assert_same(false, $r['add_option_called']);
+    },
+    'confirm payment: stale attempt expires' => function () use ($confirm, $refused): void {
+        $result = $confirm('stale');
+        $refused($result, 'stale', false);
+        assert_same('expired', $result['state']);
+    },
+    'confirm payment: no_started_at expires' => function () use ($confirm, $refused): void {
+        $result = $confirm('no_started_at');
+        $refused($result, 'no_started_at', false);
+        assert_same('expired', $result['state']);
+    },
+    'confirm payment: empty_uuid is refused without a claim' => function () use ($confirm, $refused): void {
+        $result = $confirm('empty_uuid');
+        $refused($result, 'empty_uuid', false);
+        assert_same('missing_payment_id', $result['state']);
+        assert_same(null, $result['claim']);
+    },
+    'confirm payment: claimed_elsewhere preserves the first order' => function () use ($confirm, $refused): void {
+        $result = $confirm('claimed_elsewhere');
+        $refused($result, 'claimed_elsewhere', false);
+        assert_same('duplicate_payment', $result['state']);
+        assert_same('22', $result['claim']);
+        assert_true(strpos(implode("\n", $result['notes']), 'order #22') !== false);
+    },
+    'confirm payment: claimed_same allows a retry' => function () use ($confirm): void {
+        $result = $confirm('claimed_same');
+        assert_same(true, $result['success']);
+        assert_same('21', $result['claim']);
     },
     'confirm payment: a logged-in user WCPOS lets edit the order confirms the matching attempt' => function () use ($confirm): void {
         assert_same(true, $confirm('cookie_cashier')['success'] ?? null);
