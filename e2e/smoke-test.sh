@@ -120,6 +120,11 @@ printf '%s' "$NO_TOKEN_JSON" | python3 -c 'import sys, json; d=json.load(sys.std
 
 echo "Fetching the WCPOS pay page with the cashier JWT..."
 POS_HTML=$(curl -fsSL -G "$WCPOS_PAY_URL" --data-urlencode "token=$CASHIER_JWT")
+if [[ "$POS_HTML" != *paypal-reader-terminal* ]]; then
+  echo "WCPOS pay page must offer PayPal Reader" >&2
+  exit 1
+fi
+echo "WCPOS pay page offers PayPal Reader"
 POS_READER_JSON=$(printf '%s' "$POS_HTML" | python3 -c 'import re, sys; html=sys.stdin.read(); m=re.search(r"var paypalReaderData = (\{.*?\});", html, re.S); print(m.group(1) if m else "")')
 if [ -z "$POS_READER_JSON" ]; then
   echo "Failed to extract paypalReaderData from the WCPOS pay page" >&2
@@ -234,5 +239,19 @@ case "$SCENARIO" in
     printf '%s' "$PROCESS_JSON" | python3 -c 'import sys, json; data=json.load(sys.stdin); assert data["result"]["result"] == "failure"; assert data["payment_state"] == "canceled"; print("Gateway cancel-path verification verified")'
     ;;
 esac
+
+CLAIM_JSON=$("${COMPOSE[@]}" run --rm --entrypoint wp wp-cli eval '
+global $wpdb;
+$handler = new WCPOS\WooCommercePOS\PayPalReader\AjaxHandler();
+$claim = new ReflectionMethod($handler, "claim_card_payment");
+$claim->setAccessible(true);
+$uuid = "smoke-" . wp_generate_password(8, false);
+$first = $claim->invoke($handler, $uuid, 101);
+$other = $claim->invoke($handler, $uuid, 202);
+$retry = $claim->invoke($handler, $uuid, 101);
+$wpdb->delete($wpdb->options, array("option_name" => "prwc_card_payment_" . sha1($uuid)));
+echo wp_json_encode(array("first" => $first, "other" => $other, "retry" => $retry));
+' --path=/var/www/html)
+printf '%s' "$CLAIM_JSON" | python3 -c 'import sys, json; data=json.load(sys.stdin); assert data["first"] == data["other"] == data["retry"] == 101, data; print("Card payment claim verified on the real database")'
 
 echo "Smoke test completed successfully."

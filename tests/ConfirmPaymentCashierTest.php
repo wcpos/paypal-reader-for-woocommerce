@@ -62,6 +62,8 @@ return [
         $result = $confirm('stale');
         $refused($result, 'stale', false);
         assert_same('expired', $result['state']);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
+        assert_true(strpos(implode("\n", $result['notes']), 'u-1') !== false);
     },
     'confirm payment: no_started_at expires' => function () use ($confirm, $refused): void {
         $result = $confirm('no_started_at');
@@ -71,6 +73,13 @@ return [
     'confirm payment: empty_uuid is refused without a claim' => function () use ($confirm, $refused): void {
         $result = $confirm('empty_uuid');
         $refused($result, 'empty_uuid', false);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
+        assert_same('missing_payment_id', $result['state']);
+        assert_same(null, $result['claim']);
+    },
+    'confirm payment: array_uuid is refused without a claim' => function () use ($confirm, $refused): void {
+        $result = $confirm('array_uuid');
+        $refused($result, 'array_uuid', false);
         assert_same('missing_payment_id', $result['state']);
         assert_same(null, $result['claim']);
     },
@@ -80,6 +89,16 @@ return [
         assert_same('duplicate_payment', $result['state']);
         assert_same('22', $result['claim']);
         assert_true(strpos(implode("\n", $result['notes']), 'order #22') !== false);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
+    },
+    'confirm payment: claim_db_error leaves the attempt unchanged' => function () use ($confirm, $refused): void {
+        $result = $confirm('claim_db_error');
+        $refused($result, 'claim_db_error', false);
+        assert_same(null, $result['state']);
+        assert_same(false, $result['saved']);
+        assert_same(null, $result['claim']);
+        assert_true(strpos(implode("\n", $result['notes']), 'could not be recorded') !== false);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
     },
     'confirm payment: claimed_same allows a retry' => function () use ($confirm): void {
         $result = $confirm('claimed_same');

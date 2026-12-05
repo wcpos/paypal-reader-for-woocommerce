@@ -222,32 +222,37 @@ class AjaxHandler {
             return;
         }
 
+        $charged_message = __('The reader charged the card, but this order was not marked paid. Do not charge the card again: check the payment in Zettle and refund it there if needed.', 'paypal-reader-for-woocommerce');
+        $reported_uuid = $payload['CARD_PAYMENT_UUID'] ?? $payload['cardPaymentUUID'] ?? '';
+        $card_payment_uuid = is_string($reported_uuid) ? $reported_uuid : '';
         $started_at = (int) $order->get_meta('_prwc_started_at');
         if ($started_at <= 0 || time() - $started_at > self::CONFIRM_WINDOW) {
             $order->update_meta_data('_prwc_payment_state', 'expired');
             $order->save();
-            $order->add_order_note('PayPal Reader: the payment attempt is older than 15 minutes; not marked paid.');
-            wp_send_json_error(__('This payment attempt has expired. Start a new payment.', 'paypal-reader-for-woocommerce'));
+            $order->add_order_note(sprintf('PayPal Reader: the reader reported card payment %s as charged, but the attempt is older than 15 minutes; not marked paid.', $card_payment_uuid !== '' ? $card_payment_uuid : 'n/a'));
+            wp_send_json_error($charged_message);
             return;
         }
 
-        $card_payment_uuid = (string) ($payload['CARD_PAYMENT_UUID'] ?? $payload['cardPaymentUUID'] ?? '');
         if ($card_payment_uuid === '' || strlen($card_payment_uuid) > 128) {
             $order->update_meta_data('_prwc_payment_state', 'missing_payment_id');
             $order->save();
-            $order->add_order_note('PayPal Reader: the reader reported no usable card payment id; not marked paid. Check the payment in Zettle.');
-            wp_send_json_error(__('The reader reported no card payment id.', 'paypal-reader-for-woocommerce'));
+            $order->add_order_note('PayPal Reader: the reader reported the card as charged but gave no usable card payment id; not marked paid. Check the payment in Zettle.');
+            wp_send_json_error($charged_message);
             return;
         }
 
         $holder = $this->claim_card_payment($card_payment_uuid, (int) $order->get_id());
+        if ($holder === 0) {
+            $order->add_order_note(sprintf('PayPal Reader: the reader reported card payment %s as charged, but it could not be recorded; not marked paid.', $card_payment_uuid));
+            wp_send_json_error($charged_message);
+            return;
+        }
         if ($holder !== (int) $order->get_id()) {
             $order->update_meta_data('_prwc_payment_state', 'duplicate_payment');
             $order->save();
-            $order->add_order_note($holder > 0
-                ? sprintf('PayPal Reader: card payment %s is already recorded on order #%d; not marked paid.', $card_payment_uuid, $holder)
-                : sprintf('PayPal Reader: card payment %s could not be recorded; not marked paid.', $card_payment_uuid));
-            wp_send_json_error(__('This card payment is already recorded on another order.', 'paypal-reader-for-woocommerce'));
+            $order->add_order_note(sprintf('PayPal Reader: the reader reported card payment %s as charged, but it is already recorded on order #%d; not marked paid.', $card_payment_uuid, $holder));
+            wp_send_json_error($charged_message);
             return;
         }
 

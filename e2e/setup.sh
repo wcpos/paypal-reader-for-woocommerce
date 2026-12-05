@@ -86,6 +86,8 @@ wp rewrite flush --hard --path=/var/www/html
 wp option update woocommerce_paypal_reader_for_woocommerce_settings \
   '{"enabled":"yes","title":"PayPal Reader","description":"Pay in person using PayPal Reader.","test_mode":"yes"}' \
   --format=json --path=/var/www/html
+# The WCPOS pay page lists only gateways enabled in the POS settings.
+wp option update woocommerce_pos_settings_payment_gateways '{"default_gateway":"paypal_reader_for_woocommerce","gateways":{"paypal_reader_for_woocommerce":{"order":0,"enabled":true}}}' --format=json --path=/var/www/html
 
 PRODUCT_ID=$(wp post list --post_type=product --post_status=publish --format=ids --path=/var/www/html | awk '{print $1}')
 if [ -z "$PRODUCT_ID" ]; then

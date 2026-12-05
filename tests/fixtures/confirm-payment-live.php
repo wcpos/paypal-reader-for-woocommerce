@@ -24,6 +24,9 @@ namespace {
             if (strpos($query, 'INSERT IGNORE') !== 0) {
                 throw new \RuntimeException('Expected INSERT IGNORE');
             }
+            if ($GLOBALS['prwc_caller'] === 'claim_db_error') {
+                return false;
+            }
             if (isset($this->store[$args[0]])) {
                 return 0;
             }
@@ -137,7 +140,7 @@ namespace {
             'resultStatus' => $caller === 'lowercase_completed' ? 'completed' : 'COMPLETED',
             'resultPayload' => [
                 'amount' => $caller === 'total_changed' ? 1200 : ($caller === 'reported_mismatch' ? 900 : 1000),
-                'CARD_PAYMENT_UUID' => $caller === 'empty_uuid' ? '' : 'u-1',
+                'CARD_PAYMENT_UUID' => $caller === 'empty_uuid' ? '' : ($caller === 'array_uuid' ? ['x'] : 'u-1'),
             ],
         ]),
     ];
@@ -169,6 +172,7 @@ namespace {
     $writes = array_column($GLOBALS['prwc_meta_updates'], 1, 0);
     echo json_encode([
         'success' => is_array($json) && $json['success'] === true,
+        'error' => is_array($json) && $json['success'] === false ? $json['data'] : null,
         'saved' => $GLOBALS['prwc_saved'],
         'completed' => in_array(['_prwc_payment_state', 'completed'], $GLOBALS['prwc_meta_updates'], true),
         'canceled' => in_array(['_prwc_payment_state', 'canceled'], $GLOBALS['prwc_meta_updates'], true),
