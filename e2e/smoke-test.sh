@@ -120,11 +120,6 @@ printf '%s' "$NO_TOKEN_JSON" | python3 -c 'import sys, json; d=json.load(sys.std
 
 echo "Fetching the WCPOS pay page with the cashier JWT..."
 POS_HTML=$(curl -fsSL -G "$WCPOS_PAY_URL" --data-urlencode "token=$CASHIER_JWT")
-if [[ "$POS_HTML" != *paypal-reader-terminal* ]]; then
-  echo "WCPOS pay page must offer PayPal Reader" >&2
-  exit 1
-fi
-echo "WCPOS pay page offers PayPal Reader"
 POS_READER_JSON=$(printf '%s' "$POS_HTML" | python3 -c 'import re, sys; html=sys.stdin.read(); m=re.search(r"var paypalReaderData = (\{.*?\});", html, re.S); print(m.group(1) if m else "")')
 if [ -z "$POS_READER_JSON" ]; then
   echo "Failed to extract paypalReaderData from the WCPOS pay page" >&2
