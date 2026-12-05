@@ -47,7 +47,11 @@ return [
         $refused($confirm('paid'), 'paid');
     },
     'confirm payment: a changed order total is refused even when the reported amount matches' => function () use ($confirm, $refused): void {
-        $refused($confirm('total_changed'), 'total changed', false);
+        $result = $confirm('total_changed');
+        $refused($result, 'total changed', false);
+        assert_same('amount_mismatch', $result['state']);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
+        assert_true(strpos(implode("\n", $result['notes']), 'u-1') !== false);
     },
     'confirm payment: a valid cashier token completes the matching attempt' => function () use ($confirm): void {
         $r = $confirm('valid_token');
@@ -109,7 +113,11 @@ return [
         assert_same(true, $confirm('cookie_cashier')['success'] ?? null);
     },
     'confirm payment: a mismatched reported amount is refused' => function () use ($confirm, $refused): void {
-        $refused($confirm('reported_mismatch'), 'reported mismatch', false);
+        $result = $confirm('reported_mismatch');
+        $refused($result, 'reported mismatch', false);
+        assert_same('amount_mismatch', $result['state']);
+        assert_true(strpos($result['error'], 'Do not charge the card again') !== false);
+        assert_true(strpos(implode("\n", $result['notes']), 'u-1') !== false);
     },
     'confirm payment: missing stored and posted traces are refused without writes' => function () use ($confirm, $refused): void {
         $refused($confirm('no_trace_both'), 'no trace both');

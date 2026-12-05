@@ -206,6 +206,10 @@ class AjaxHandler {
             return;
         }
 
+        $charged_message = __('The reader charged the card, but this order was not marked paid. Do not charge the card again: check the payment in Zettle and refund it there if needed.', 'paypal-reader-for-woocommerce');
+        $reported_uuid = $payload['CARD_PAYMENT_UUID'] ?? $payload['cardPaymentUUID'] ?? '';
+        $card_payment_uuid = is_string($reported_uuid) ? $reported_uuid : '';
+
         // Verify the amount Zettle reported matches the order total. The
         // order is server-authoritative; the browser is not trusted.
         $expected_amount = (int) round(((float) $order->get_total()) * 100);
@@ -214,17 +218,15 @@ class AjaxHandler {
             $order->update_meta_data('_prwc_payment_state', 'amount_mismatch');
             $order->save();
             $order->add_order_note(sprintf(
-                'PayPal Reader: reported amount %d does not match order total %d; rejecting.',
+                'PayPal Reader: the reader reported card payment %s as charged, but its amount %d does not match the order total %d; not marked paid.',
+                $card_payment_uuid !== '' ? $card_payment_uuid : 'n/a',
                 $reported_amount,
                 $expected_amount
             ));
-            wp_send_json_error(__('Payment amount mismatch.', 'paypal-reader-for-woocommerce'));
+            wp_send_json_error($charged_message);
             return;
         }
 
-        $charged_message = __('The reader charged the card, but this order was not marked paid. Do not charge the card again: check the payment in Zettle and refund it there if needed.', 'paypal-reader-for-woocommerce');
-        $reported_uuid = $payload['CARD_PAYMENT_UUID'] ?? $payload['cardPaymentUUID'] ?? '';
-        $card_payment_uuid = is_string($reported_uuid) ? $reported_uuid : '';
         $started_at = (int) $order->get_meta('_prwc_started_at');
         if ($started_at <= 0 || time() - $started_at > self::CONFIRM_WINDOW) {
             $order->update_meta_data('_prwc_payment_state', 'expired');
