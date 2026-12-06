@@ -182,7 +182,8 @@
     closeSocket();
     setStatus(strings.connectingReader || 'Connecting to reader…');
 
-    socket = new WebSocket(session.wsUrl);
+    const ws = new WebSocket(session.wsUrl);
+    socket = ws;
 
     socket.addEventListener('open', () => {
       // Query the reader state; PAYMENT_REQUEST should only be sent once
@@ -196,7 +197,8 @@
     });
 
     socket.addEventListener('close', () => {
-      socket = null;
+      // A socket closed for a new start must not clear the new attempt's socket.
+      if (socket === ws) socket = null;
     });
 
     socket.addEventListener('message', (event) => {
@@ -316,10 +318,10 @@
         const result = await request('paypal_reader_cancel_payment', {});
         setStatus(result.cancel_behavior ? `Cancel result: ${result.cancel_behavior}` : (strings.paymentCanceled || 'Payment canceled.'));
 
+        // The socket stays open: a cancel request is not final, and a COMPLETED result can still arrive.
         if ((result.state || 'canceled') === 'canceled') {
           clearInterval(pollTimer);
           pollTimer = null;
-          closeSocket();
           resetButtons();
         }
       } catch (error) {
