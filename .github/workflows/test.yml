@@ -48,46 +48,13 @@ jobs:
             exit 1
           fi
 
-  smoke:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
-
-      - name: Build installable plugin zip
-        run: ./scripts/build-plugin-zip.sh
-
-      - name: Run complete-path smoke test
-        run: PRWC_SMOKE_SCENARIO=complete PRWC_MOCK_CANCEL_BEHAVIOR=canceled ./e2e/smoke-test.sh
-
-      - name: Reset containers after complete-path smoke test
-        if: always()
-        run: docker compose -f e2e/docker-compose.yml down -v
-
-      - name: Run tampered-amount smoke test
-        run: PRWC_SMOKE_SCENARIO=complete PRWC_MOCK_CANCEL_BEHAVIOR=canceled PRWC_SUBMITTED_AMOUNT_MINOR=1 ./e2e/smoke-test.sh
-
-      - name: Reset containers after tampered-amount smoke test
-        if: always()
-        run: docker compose -f e2e/docker-compose.yml down -v
-
-      - name: Run cancel-path smoke test
-        run: PRWC_SMOKE_SCENARIO=cancel PRWC_MOCK_CANCEL_BEHAVIOR=canceled ./e2e/smoke-test.sh
-
-      - name: Reset containers after cancel-path smoke test
-        if: always()
-        run: docker compose -f e2e/docker-compose.yml down -v
-
-      - name: Run too-late-cancel smoke test
-        run: PRWC_SMOKE_SCENARIO=too-late-cancel PRWC_MOCK_CANCEL_BEHAVIOR=too_late ./e2e/smoke-test.sh
-
-      - name: Reset containers after too-late-cancel smoke test
-        if: always()
-        run: docker compose -f e2e/docker-compose.yml down -v
-
-      - name: Run zip-install smoke test
-        run: PRWC_PLUGIN_INSTALL_MODE=zip PRWC_SMOKE_SCENARIO=complete PRWC_MOCK_CANCEL_BEHAVIOR=canceled ./e2e/smoke-test.sh
-
-      - name: Reset containers after zip-install smoke test
-        if: always()
-        run: docker compose -f e2e/docker-compose.yml down -v
+  conformance:
+    # Integration tests under wp-env with WCPOS Pro main as a sibling plugin, run by the shared
+    # workflow. Dependabot runs get no secrets, so the Pro checkout cannot run on a bump PR.
+    if: github.actor != 'dependabot[bot]'
+    uses: wcpos/.github/.github/workflows/extension-conformance.yml@640d5496628fbc88f8f5711ba0ed7fb2793f7179 # v1.0.0
+    with:
+      php-versions: '["7.4", "8.3", "8.4"]'
+      phpunit-config: phpunit.xml.dist
+    secrets:
+      WCPOS_BOT_PRIVATE_KEY: ${{ secrets.WCPOS_BOT_PRIVATE_KEY }}

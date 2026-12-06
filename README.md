@@ -2,9 +2,14 @@
 
 PayPal Reader integration for WooCommerce / WCPOS.
 
+## Requirements
+
+- WooCommerce
+- WCPOS Pro 2.0.9 or newer. Without it the plugin registers no gateway and shows an admin notice.
+
 ## Setup
 
-1. Install and activate the plugin in WordPress with WooCommerce.
+1. Install and activate the plugin in WordPress with WooCommerce and WCPOS Pro.
 2. Go to `WooCommerce > Settings > Payments > PayPal Reader`.
 3. Enable the gateway and enter your Zettle **Client ID** and **Assertion** (JWT) from the Zettle Developer Portal.
 4. Save, then scroll to **Paired readers** at the bottom of the settings screen.
@@ -40,43 +45,10 @@ The constant is honoured only when `WP_ENVIRONMENT_TYPE` is not `production` (Wo
 
 The mock path is intentionally hidden from the admin UI and is never for merchants.
 
-## Local disposable WordPress smoke test
+## Tests
 
-A Docker-based smoke environment is included in `e2e/`.
-
-### Start and verify the full flow
-
-```bash
-./e2e/smoke-test.sh
-```
-
-Additional scenarios:
-
-```bash
-PRWC_SMOKE_SCENARIO=cancel PRWC_MOCK_CANCEL_BEHAVIOR=canceled ./e2e/smoke-test.sh
-PRWC_SMOKE_SCENARIO=too-late-cancel PRWC_MOCK_CANCEL_BEHAVIOR=too_late ./e2e/smoke-test.sh
-```
-
-To verify the packaged zip instead of the source checkout:
-
-```bash
-./scripts/build-plugin-zip.sh
-PRWC_PLUGIN_INSTALL_MODE=zip PRWC_SMOKE_SCENARIO=complete ./e2e/smoke-test.sh
-```
-
-This will:
-- start WordPress + MariaDB
-- install WooCommerce
-- activate this plugin with the CI mock reader constant enabled in `wp-config.php`
-- create a fresh pending order
-- drive the mock reader AJAX flow to completion
-- call the gateway `process_payment()` path inside WordPress
-- verify that the order reaches a paid state
-
-### Local site details
-
-- Store URL: `http://localhost:8091`
-- Admin login: `admin` / `admin`
+- `php tests/run.php`: the plain PHP harness (no WordPress).
+- `phpunit.xml.dist`: integration tests under wp-env with WooCommerce and WCPOS Pro checked out at `../woocommerce-pos-pro`; CI runs them through the shared `extension-conformance` workflow.
 
 ## Build an installable zip
 

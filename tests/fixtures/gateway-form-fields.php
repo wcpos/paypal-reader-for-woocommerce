@@ -20,6 +20,8 @@ function add_action(...$args): void {}
 function add_filter(...$args): void {}
 function get_option($name, $default = false) { return $default; }
 
+define('ABSPATH', __DIR__ . '/');
+
 require __DIR__ . '/../../paypal-reader-for-woocommerce.php';
 
 $gateway = new \WCPOS\WooCommercePOS\PayPalReader\Gateway();
