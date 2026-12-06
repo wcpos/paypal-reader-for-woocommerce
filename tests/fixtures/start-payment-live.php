@@ -9,7 +9,9 @@
  *   other_order     plus a cashier payment token minted for order 22
  *   cookie_cashier  no cashier token; logged-in user 7, whom WCPOS lets edit order 21
  *   cookie_stranger no cashier token; logged-in user 9, whom WCPOS does not
- * Prints {"success":bool,"has_access_token":bool,"saved":bool,"started_amount":int|null,"fresh_token_valid":bool} as JSON.
+ *   paid_token      valid cashier token; the order is already paid
+ *   completed_token valid cashier token; the order holds a confirmed reader charge awaiting placement
+ * Prints {"success":bool,"has_access_token":bool,"saved":bool,"started_amount":int|null,"fresh_token_valid":bool,"sessions_called":bool} as JSON.
  */
 
 declare(strict_types=1);
@@ -19,6 +21,7 @@ namespace {
     $GLOBALS['prwc_json'] = null;
     $GLOBALS['prwc_saved'] = false;
     $GLOBALS['prwc_meta_updates'] = [];
+    $GLOBALS['prwc_sessions_called'] = false;
 
     class WP_Error {
         public function get_error_message(): string { return 'error'; }
@@ -34,6 +37,10 @@ namespace {
         public function get_order_key(): string { return 'wc_order_key' . $this->id; }
         public function get_total(): string { return '10.00'; }
         public function get_currency(): string { return 'USD'; }
+        public function is_paid(): bool { return $GLOBALS['prwc_caller'] === 'paid_token'; }
+        public function get_meta($key, $single = true) {
+            return $key === '_prwc_payment_state' && $GLOBALS['prwc_caller'] === 'completed_token' ? 'completed' : '';
+        }
         public function update_meta_data($key, $value): void { $GLOBALS['prwc_meta_updates'][$key] = $value; }
         public function add_order_note($note): void {}
         public function save(): void { $GLOBALS['prwc_saved'] = true; }
@@ -64,7 +71,7 @@ namespace {
     function set_transient(...$args): bool { return true; }
     function delete_transient(...$args): bool { return true; }
     function wp_json_encode($value) { return json_encode($value); }
-    function wp_remote_request($url, $args = []) { return ['code' => 201, 'body' => json_encode(['location' => 'wss://reader.example.test/s/1', 'authorized' => []])]; }
+    function wp_remote_request($url, $args = []) { $GLOBALS['prwc_sessions_called'] = true; return ['code' => 201, 'body' => json_encode(['location' => 'wss://reader.example.test/s/1', 'authorized' => []])]; }
     function wp_remote_post($url, $args = []) { return ['code' => 200, 'body' => json_encode(['access_token' => 'MERCHANT-SECRET-TOKEN', 'expires_in' => 7200])]; }
     function wp_remote_retrieve_response_code($response) { return $response['code']; }
     function wp_remote_retrieve_body($response) { return $response['body']; }
@@ -103,7 +110,7 @@ namespace {
         'reader_id' => 'link-1',
     ];
     $caller = $GLOBALS['prwc_caller'];
-    if ($caller === 'valid_token') {
+    if (in_array($caller, ['valid_token', 'paid_token', 'completed_token'], true)) {
         $_POST['cashier_token'] = CashierGate::mint(new PrwcStartOrder(21), 7);
     } elseif ($caller === 'forged_token') {
         $token = CashierGate::mint(new PrwcStartOrder(21), 7);
@@ -125,5 +132,6 @@ namespace {
         'saved'            => $GLOBALS['prwc_saved'],
         'started_amount'   => $GLOBALS['prwc_meta_updates']['_prwc_started_amount'] ?? null,
         'fresh_token_valid' => CashierGate::verify($data['cashierToken'] ?? '', new PrwcStartOrder(21)),
+        'sessions_called'  => $GLOBALS['prwc_sessions_called'],
     ]);
 }

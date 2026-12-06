@@ -43,6 +43,12 @@ class AjaxHandler {
             return;
         }
 
+        $order = $this->get_order_from_request();
+        if (!$order || !$this->can_access_order($order) || $this->cashier_user($order) === 0) {
+            wp_send_json_error(__('Invalid order access.', 'paypal-reader-for-woocommerce'));
+            return;
+        }
+
         $mode = Settings::get_mode();
 
         if ($mode === 'mock') {
@@ -90,6 +96,11 @@ class AjaxHandler {
         $cashier_id = ($order && $this->can_access_order($order)) ? $this->cashier_user($order) : 0;
         if ($cashier_id === 0) {
             wp_send_json_error(__('Invalid order access.', 'paypal-reader-for-woocommerce'));
+            return;
+        }
+
+        if ($order->is_paid() || (string) $order->get_meta('_prwc_payment_state') === 'completed') {
+            wp_send_json_error(__('This order already has a confirmed reader payment. Place the order instead of charging again.', 'paypal-reader-for-woocommerce'));
             return;
         }
 
@@ -178,7 +189,8 @@ class AjaxHandler {
         $posted_trace = isset($_POST['internal_trace_id']) && is_string($_POST['internal_trace_id'])
             ? sanitize_text_field(wp_unslash($_POST['internal_trace_id'])) : '';
         $stored_trace = (string) $order->get_meta('_prwc_internal_trace_id');
-        if ($order->is_paid() || $order->get_meta('_prwc_payment_state') !== 'pending'
+        // A cancel request is not final: a COMPLETED result for the same trace can still arrive after it.
+        if ($order->is_paid() || !in_array($order->get_meta('_prwc_payment_state'), ['pending', 'canceled'], true)
             || $stored_trace === '' || !hash_equals($stored_trace, $posted_trace)) {
             wp_send_json_error(__('No payment is waiting for confirmation.', 'paypal-reader-for-woocommerce'));
             return;
@@ -284,7 +296,7 @@ class AjaxHandler {
         }
 
         $order = $this->get_order_from_request();
-        if (!$order || !$this->can_access_order($order)) {
+        if (!$order || !$this->can_access_order($order) || $this->cashier_user($order) === 0) {
             wp_send_json_error(__('Invalid order access.', 'paypal-reader-for-woocommerce'));
             return;
         }
@@ -335,6 +347,10 @@ class AjaxHandler {
 
         // In live mode the browser sent CANCEL_PAYMENT_REQUEST over the
         // WebSocket directly; PHP just records the outcome.
+        if ($order->get_meta('_prwc_payment_state') !== 'pending') {
+            wp_send_json_error(__('This payment is already confirmed or finished; it was not cancelled.', 'paypal-reader-for-woocommerce'));
+            return;
+        }
         $order->update_meta_data('_prwc_payment_state', 'canceled');
         $order->save();
         $order->add_order_note('PayPal Reader: payment canceled by merchant request.');
