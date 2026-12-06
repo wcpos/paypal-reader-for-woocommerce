@@ -127,6 +127,7 @@ namespace WCPOS\WooCommercePOS\Services {
 }
 
 namespace {
+    define('ABSPATH', __DIR__ . '/');
     require __DIR__ . '/../../paypal-reader-for-woocommerce.php';
 
     use WCPOS\WooCommercePOS\PayPalReader\AjaxHandler;

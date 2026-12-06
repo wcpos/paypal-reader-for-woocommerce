@@ -27,6 +27,8 @@ if ($mode === 'web' || $mode === 'pos') {
     function woocommerce_pos_request(): bool { return true; }
 }
 
+define('ABSPATH', __DIR__ . '/');
+
 require __DIR__ . '/../../paypal-reader-for-woocommerce.php';
 
 $gateway = new \WCPOS\WooCommercePOS\PayPalReader\Gateway();

@@ -29,6 +29,8 @@ function add_filter(...$args): void {}
 function get_option($name, $default = false) { return $default; }
 function current_user_can(...$args): bool { return true; }
 
+define('ABSPATH', __DIR__ . '/');
+
 require __DIR__ . '/../../paypal-reader-for-woocommerce.php';
 
 ob_start();

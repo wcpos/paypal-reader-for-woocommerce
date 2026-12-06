@@ -53,6 +53,8 @@ function sanitize_text_field($value): string { return trim((string) $value); }
 function current_user_can(...$args): bool { return false; }
 function did_action($hook): int { return 0; }
 
+define('ABSPATH', __DIR__ . '/');
+
 require __DIR__ . '/../../paypal-reader-for-woocommerce.php';
 
 $gateway = new \WCPOS\WooCommercePOS\PayPalReader\Gateway();

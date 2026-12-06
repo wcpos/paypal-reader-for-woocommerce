@@ -18,9 +18,7 @@ declare(strict_types=1);
 
 namespace WCPOS\WooCommercePOS\PayPalReader;
 
-if (!defined('ABSPATH')) {
-    define('ABSPATH', __DIR__ . '/');
-}
+defined('ABSPATH') || exit;
 
 if (!defined('PRWC_VERSION')) {
     define('PRWC_VERSION', '0.1.1');
@@ -52,8 +50,25 @@ spl_autoload_register(
     }
 );
 
+/** WordPress redirects before admin_notices runs after an activation, so Pro persists the too-old notice from here. */
+function activate(): void {
+    if (function_exists('wcpos_pro_requires')) {
+        wcpos_pro_requires(Server\Registration::REQUIRED_PRO_VERSION, __FILE__);
+    }
+}
 
 function init(): void {
+    // Pro-only, like the other terminal extensions: completion runs through Pro's wcpos_pro_complete_order().
+    if (!function_exists('wcpos_pro_requires') || !wcpos_pro_requires(Server\Registration::REQUIRED_PRO_VERSION, __FILE__)) {
+        add_action('admin_notices', static function (): void {
+            echo '<div class="notice notice-error"><p>' . esc_html__('PayPal Reader for WooCommerce needs WCPOS Pro 2.0.9 or newer.', 'paypal-reader-for-woocommerce') . '</p></div>';
+        });
+        return;
+    }
+
+    // Registered here, not only once WC has instantiated the gateway, so it fires on every admin page.
+    add_action('admin_notices', [Gateway::class, 'maybe_render_mock_reader_notice']);
+
     if (!class_exists('WC_Payment_Gateway')) {
         return;
     }
@@ -62,9 +77,10 @@ function init(): void {
     new AjaxHandler();
 }
 
+if (function_exists('register_activation_hook')) {
+    register_activation_hook(__FILE__, __NAMESPACE__ . '\\activate');
+}
 if (function_exists('add_action')) {
-    add_action('plugins_loaded', __NAMESPACE__ . '\init', 11);
-    // Register the mock-reader notice at bootstrap so it fires on every
-    // admin page regardless of whether WC has instantiated the gateway.
-    add_action('admin_notices', [Gateway::class, 'maybe_render_mock_reader_notice']);
+    // Pro defines wcpos_pro_requires() from its own plugins_loaded hook at priority 20; the gate runs after it.
+    add_action('plugins_loaded', __NAMESPACE__ . '\\init', 30);
 }

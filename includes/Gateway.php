@@ -299,21 +299,24 @@ class Gateway extends \WC_Payment_Gateway {
             return ['result' => 'failure'];
         }
 
-        $state = (string) $order->get_meta('_prwc_payment_state');
-        if ($state !== 'completed') {
-            wc_add_notice(__('Complete the PayPal Reader payment before placing the order.', 'paypal-reader-for-woocommerce'), 'error');
+        // Under the order lock, on the stored order: a request holding a stale unpaid copy cannot complete it twice.
+        $result = wcpos_pro_complete_order((int) $order->get_id(), $this->id, $this->get_title(), '', static function ($fresh) {
+            if ((string) $fresh->get_meta('_prwc_payment_state') !== 'completed') {
+                return new \WP_Error('prwc_not_confirmed', __('Complete the PayPal Reader payment before placing the order.', 'paypal-reader-for-woocommerce'));
+            }
+            $transaction_id = (string) $fresh->get_meta('_prwc_card_payment_uuid');
+            if ($transaction_id !== '') {
+                $fresh->set_transaction_id($transaction_id);
+            }
+            return true;
+        });
+
+        if ($result === 'busy' || is_wp_error($result)) {
+            wc_add_notice($result === 'busy' ? __('Another request is updating this order. Try placing it again in a moment.', 'paypal-reader-for-woocommerce') : $result->get_error_message(), 'error');
             return ['result' => 'failure'];
         }
 
-        $transaction_id = (string) $order->get_meta('_prwc_card_payment_uuid');
-        if ($transaction_id !== '') {
-            $order->set_transaction_id($transaction_id);
-        }
-
-        if (!$order->is_paid()) {
-            $order->payment_complete($transaction_id !== '' ? $transaction_id : null);
-        }
-
+        // 'completed', or 'already_paid' when another request completed it first.
         return [
             'result' => 'success',
             'redirect' => $this->get_return_url($order),
@@ -322,8 +325,6 @@ class Gateway extends \WC_Payment_Gateway {
 
     public function is_available(): bool {
         // The payment is cashier-attested, so the gateway is POS only (front desk ruling, 5 Dec 2026).
-        $pos = function_exists('wcpos_request') ? wcpos_request()
-            : (function_exists('woocommerce_pos_request') && woocommerce_pos_request());
-        return $pos && parent::is_available();
+        return function_exists('wcpos_request') && wcpos_request() && parent::is_available();
     }
 }

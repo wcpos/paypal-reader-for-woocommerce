@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+// The plugin file exits when loaded outside WordPress.
+define('ABSPATH', dirname(__DIR__) . '/');
+
 function assert_same($expected, $actual, string $message = ''): void {
     if ($expected !== $actual) {
         throw new RuntimeException($message !== '' ? $message : sprintf('Failed asserting that %s is identical to %s.', var_export($actual, true), var_export($expected, true)));
