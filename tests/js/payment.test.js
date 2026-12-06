@@ -148,3 +148,28 @@ test('a new start after a cancel requests a payment on a new socket', async () =
   assert.equal(first.readyState, 3);
   assert.deepEqual(second.sent, ['STATUS_REQUEST', 'PAYMENT_REQUEST']);
 });
+
+test('a slow cancel answer does not close the next payment\'s socket', async () => {
+  const { nodes, state } = await panel({ holdCancel: true });
+  const first = await startAndRequestPayment(nodes, state);
+  const cancelling = nodes.cancel.listeners.click();
+  await settle();
+  // The reader answers the cancel before the server does, and the cashier starts again.
+  first.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'CANCELED' });
+  await settle();
+  await nodes.start.listeners.click();
+  await settle();
+  const second = state.sockets[1];
+  second.open();
+  await settle();
+
+  state.releaseCancel();
+  await cancelling;
+  await settle();
+  second.receive('STATUS_RESPONSE', { readerState: 'READY' });
+  await settle();
+
+  assert.equal(second.readyState, 1, 'The old cancel answer must not close the new socket.');
+  assert.deepEqual(second.sent, ['STATUS_REQUEST', 'PAYMENT_REQUEST']);
+  assert.equal(nodes.start.disabled, true, 'Start stays disabled while the new payment runs.');
+});
