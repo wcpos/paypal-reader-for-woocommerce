@@ -17,6 +17,7 @@
   let transport = null;
   let pollTimer = null;
   let socket = null;
+  let starts = 0; // incremented by every Start; a cancel answer is stale once a new start has happened
 
   function log(message) {
     if (!logNode) return;
@@ -291,6 +292,7 @@
         if (!selectedReaderId) {
           throw new Error(strings.selectReader || 'Select a reader first.');
         }
+        starts++;
         startButton.disabled = true;
         if (cancelButton) cancelButton.disabled = false;
 
@@ -312,8 +314,11 @@
         if (transport === 'zettle-ws' && socket && socket.readyState === WebSocket.OPEN) {
           sendSocket({ messageType: 'CANCEL_PAYMENT_REQUEST' });
         }
+        const startsAtCancel = starts;
 
         const result = await request('paypal_reader_cancel_payment', {});
+        // A new payment was started since this cancel was sent: the answer is not about it.
+        if (starts !== startsAtCancel) return;
         setStatus(result.cancel_behavior ? `Cancel result: ${result.cancel_behavior}` : (strings.paymentCanceled || 'Payment canceled.'));
 
         if ((result.state || 'canceled') === 'canceled') {
