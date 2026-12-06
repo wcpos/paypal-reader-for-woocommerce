@@ -131,6 +131,19 @@ return [
         assert_same(false, $r['canceled'] ?? null);
         assert_same(false, $r['saved'] ?? null);
     },
+    'confirm payment: a completed result after a cancel request is recorded' => function () use ($confirm): void {
+        $r = $confirm('canceled_then_completed');
+        assert_same(true, $r['success'] ?? null);
+        assert_same(true, $r['completed'] ?? null);
+        assert_same(['PayPal Reader payment confirmed at the till. Not verified with PayPal.'], $r['notes']);
+        assert_same('21', $r['claim']);
+    },
+    'cancel payment: a confirmed charge is not overwritten' => function () use ($confirm): void {
+        $r = $confirm('cancel_after_completed');
+        assert_same(false, $r['success'] ?? null);
+        assert_same(false, $r['canceled'] ?? null);
+        assert_same(false, $r['saved'] ?? null);
+    },
     'cancel payment: a valid cashier token cancels the payment' => function () use ($confirm): void {
         $r = $confirm('cancel_valid_token');
         assert_same(true, $r['success'] ?? null);

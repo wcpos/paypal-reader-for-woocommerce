@@ -52,4 +52,14 @@ return [
     'start payment: a logged-in cashier receives a fresh token' => function () use ($start): void {
         assert_same(true, $start('cookie_cashier')['fresh_token_valid'] ?? null);
     },
+    'start payment: a paid order is refused without opening a reader session' => function () use ($start, $refused): void {
+        $r = $start('paid_token');
+        $refused($r, 'paid order');
+        assert_same(false, $r['sessions_called'] ?? null, 'paid order: no reader session may be opened.');
+    },
+    'start payment: a confirmed charge awaiting placement is refused without opening a reader session' => function () use ($start, $refused): void {
+        $r = $start('completed_token');
+        $refused($r, 'confirmed charge');
+        assert_same(false, $r['sessions_called'] ?? null, 'confirmed charge: no reader session may be opened.');
+    },
 ];

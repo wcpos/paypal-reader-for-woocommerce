@@ -62,7 +62,9 @@ namespace {
             if ($GLOBALS['prwc_caller'] === 'no_start') {
                 $this->meta['_prwc_payment_state'] = '';
                 unset($this->meta['_prwc_internal_trace_id']);
-            } elseif ($GLOBALS['prwc_caller'] === 'replayed') {
+            } elseif ($GLOBALS['prwc_caller'] === 'canceled_then_completed') {
+                $this->meta['_prwc_payment_state'] = 'canceled';
+            } elseif (in_array($GLOBALS['prwc_caller'], ['replayed', 'cancel_after_completed'], true)) {
                 $this->meta['_prwc_payment_state'] = 'completed';
             } elseif ($GLOBALS['prwc_caller'] === 'no_trace_both') {
                 unset($this->meta['_prwc_internal_trace_id']);
