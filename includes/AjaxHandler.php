@@ -194,9 +194,12 @@ class AjaxHandler {
             return;
         }
 
+        // Refused by a held lock, a COMPLETED result is not recorded: the cashier must not charge again.
+        $result = isset($_POST['result']) && is_string($_POST['result']) ? json_decode(wp_unslash($_POST['result']), true) : null;
+        $completed = is_array($result) && ($result['resultStatus'] ?? '') === 'COMPLETED';
         $this->send_locked((int) $order->get_id(), function ($order): array {
             return $this->confirm_attempt($order);
-        });
+        }, $completed ? $this->charged_message() : '');
     }
 
     /** Decide a posted reader result on the stored order, under the order lock. Returns [success, data]. */
@@ -229,7 +232,7 @@ class AjaxHandler {
             return [false, __('Payment did not complete.', 'paypal-reader-for-woocommerce')];
         }
 
-        $charged_message = __('The reader charged the card, but this order was not marked paid. Do not charge the card again: check the payment in Zettle and refund it there if needed.', 'paypal-reader-for-woocommerce');
+        $charged_message = $this->charged_message();
         $reported_uuid = $payload['CARD_PAYMENT_UUID'] ?? $payload['cardPaymentUUID'] ?? '';
         $card_payment_uuid = is_string($reported_uuid) ? $reported_uuid : '';
 
@@ -368,10 +371,10 @@ class AjaxHandler {
      * Run $decide on the stored order under Free's order lock, then send its [success, data] answer once the lock
      * is released: wp_send_json_*() exits, so it must never run while the lock is held.
      */
-    private function send_locked(int $order_id, callable $decide): void {
+    private function send_locked(int $order_id, callable $decide, string $busy_message = ''): void {
         $lock = Order_Lock::instance();
         if (!$lock->acquire($order_id)) {
-            wp_send_json_error(__('Another request is updating this order. Try again in a moment.', 'paypal-reader-for-woocommerce'));
+            wp_send_json_error($busy_message !== '' ? $busy_message : __('Another request is updating this order. Try again in a moment.', 'paypal-reader-for-woocommerce'));
             return;
         }
         try {
@@ -425,6 +428,10 @@ class AjaxHandler {
         }
 
         wp_send_json_success(['linkId' => $link_id]);
+    }
+
+    private function charged_message(): string {
+        return __('The reader charged the card, but this order was not marked paid. Do not charge the card again: check the payment in Zettle and refund it there if needed.', 'paypal-reader-for-woocommerce');
     }
 
     /** add_option() can overwrite a racing claim; INSERT IGNORE preserves the first order. */

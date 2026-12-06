@@ -40,8 +40,13 @@ return [
         foreach (['start_confirm_lands_during_session', 'cancel_after_confirm_landed', 'confirm_after_cancel_landed'] as $caller) {
             $r = $overlap($caller);
             assert_true($r['acquired'] >= 1, "{$caller}: the order lock must be taken.");
-            assert_same(0, $r['held'], "{$caller}: the order lock must be released before the response.");
+            assert_same(0, $r['held_at_send'], "{$caller}: the order lock must be released before the response is sent.");
         }
+    },
+    'order lock: a confirm refused by a held lock tells the cashier the card was charged' => function () use ($overlap): void {
+        $r = $overlap('confirm_locked');
+        assert_same(false, $r['success']);
+        assert_true(strpos((string) $r['error'], 'Do not charge the card again') !== false, 'Error: ' . var_export($r['error'], true));
     },
     'order lock: a held lock refuses start, confirm and cancel without writes' => function () use ($overlap): void {
         foreach (['start_locked' => 'canceled', 'confirm_locked' => 'pending', 'cancel_locked' => 'pending'] as $caller => $state) {

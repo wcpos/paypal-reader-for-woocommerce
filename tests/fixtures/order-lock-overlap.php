@@ -10,7 +10,7 @@
  *   cancel_after_confirm_landed         cancel read `pending`; storage already holds confirm's `completed`
  *   confirm_after_cancel_landed         confirm read `pending`; storage already holds cancel's `canceled`
  *   start_locked | confirm_locked | cancel_locked   another request holds the order lock
- * Prints {"success":bool,"storage":array,"acquired":int,"held":int,"has_access_token":bool} as JSON.
+ * Prints {"success":bool,"storage":array,"acquired":int,"held_at_send":int|null,"error":mixed,"has_access_token":bool} as JSON.
  */
 
 declare(strict_types=1);
@@ -102,8 +102,9 @@ namespace {
     function wp_remote_retrieve_response_code($response) { return $response['code']; }
     function wp_remote_retrieve_body($response) { return $response['body']; }
     function wp_generate_password($length = 12, $special = true, $extra = false): string { return str_repeat('b', $length); }
-    function wp_send_json_success($data = null) { $GLOBALS['prwc_json'] = ['success' => true, 'data' => $data]; throw new PrwcStop(); }
-    function wp_send_json_error($data = null) { $GLOBALS['prwc_json'] = ['success' => false, 'data' => $data]; throw new PrwcStop(); }
+    // A real send exits, so a lock still held here would never be released: record the count at send time.
+    function wp_send_json_success($data = null) { $GLOBALS['prwc_json'] = ['success' => true, 'data' => $data, 'held' => \WCPOS\WooCommercePOS\Payments\Contract\Order_Lock::$held]; throw new PrwcStop(); }
+    function wp_send_json_error($data = null) { $GLOBALS['prwc_json'] = ['success' => false, 'data' => $data, 'held' => \WCPOS\WooCommercePOS\Payments\Contract\Order_Lock::$held]; throw new PrwcStop(); }
 }
 
 namespace WCPOS\WooCommercePOS\Payments\Contract {
@@ -175,7 +176,8 @@ namespace {
         'success' => is_array($json) && $json['success'] === true,
         'storage' => $GLOBALS['prwc_storage'],
         'acquired' => Order_Lock::$acquired,
-        'held' => Order_Lock::$held,
+        'held_at_send' => $json['held'] ?? null,
+        'error' => is_array($json) && $json['success'] === false ? $json['data'] : null,
         'has_access_token' => strpos((string) json_encode($json), 'MERCHANT-SECRET-TOKEN') !== false,
     ]);
 }
