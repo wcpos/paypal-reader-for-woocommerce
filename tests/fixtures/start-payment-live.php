@@ -80,7 +80,18 @@ namespace {
     function wp_send_json_error($data = null) { $GLOBALS['prwc_json'] = ['success' => false, 'data' => $data]; throw new PrwcStop(); }
 }
 
+namespace WCPOS\WooCommercePOS\Payments\Contract {
+    class Order_Lock {
+        public static function instance(): self { return new self(); }
+        public function acquire(int $order_id, int $wait_seconds = 5): bool { return true; }
+        public function release(int $order_id): void {}
+    }
+}
+
 namespace WCPOS\WooCommercePOS\Services {
+    class Order_Meta_Store {
+        public static function fresh(int $id) { return wc_get_order($id) ?: null; }
+    }
     class Auth {
         public static function instance(): self { return new self(); }
         public function validate_token($token = '', $token_type = 'access') { return new \WP_Error(); }
