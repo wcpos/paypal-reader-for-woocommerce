@@ -183,7 +183,8 @@
     closeSocket();
     setStatus(strings.connectingReader || 'Connecting to reader…');
 
-    socket = new WebSocket(session.wsUrl);
+    const ws = new WebSocket(session.wsUrl);
+    socket = ws;
 
     socket.addEventListener('open', () => {
       // Query the reader state; PAYMENT_REQUEST should only be sent once
@@ -197,7 +198,8 @@
     });
 
     socket.addEventListener('close', () => {
-      socket = null;
+      // A late close of an earlier socket must not clear the current one.
+      if (socket === ws) socket = null;
     });
 
     socket.addEventListener('message', (event) => {

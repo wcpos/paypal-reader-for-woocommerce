@@ -28,8 +28,12 @@ class FakeSocket {
   close() {
     if (this.readyState >= 2) return;
     this.readyState = 2;
-    setTimeout(() => { this.readyState = 3; if (this.listeners.close) this.listeners.close(); }, 0);
+    if (this.closeHeld) return;
+    setTimeout(() => this.finishClose(), 0);
   }
+  // Delay this socket's close event until finishClose(), as a slow closing handshake would.
+  holdClose() { this.closeHeld = true; }
+  finishClose() { this.readyState = 3; if (this.listeners.close) this.listeners.close(); }
   open() { this.readyState = 1; this.listeners.open(); }
   // The connection ends from the far side, with no payment result.
   drop() { this.readyState = 3; if (this.listeners.close) this.listeners.close(); }
@@ -209,4 +213,40 @@ test('a reader result before the cancel answer, with no new start, ends as on ma
   assert.equal(nodes.cancel.disabled, true);
   assert.equal(nodes.status.textContent, 'Payment canceled.');
   assert.equal(socket.readyState, 3);
+});
+
+test('an old socket\'s late close event does not take the new payment\'s socket', async () => {
+  const { nodes, state } = await panel();
+  const first = await startAndRequestPayment(nodes, state);
+  first.holdClose();
+  first.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'CANCELED' });
+  await settle();
+  await nodes.start.listeners.click();
+  await settle();
+  const second = state.sockets[1];
+  second.open();
+  await settle();
+
+  first.finishClose();
+  second.receive('STATUS_RESPONSE', { readerState: 'READY' });
+  await settle();
+
+  assert.deepEqual(second.sent, ['STATUS_REQUEST', 'PAYMENT_REQUEST']);
+});
+
+test('current behaviour: a COMPLETED result after the cancel was answered is not confirmed', async () => {
+  const { nodes, state } = await panel();
+  const socket = await startAndRequestPayment(nodes, state);
+  await nodes.cancel.listeners.click();
+  await settle();
+
+  // The answered cancel closed the socket, so a COMPLETED the reader sends afterwards is not delivered.
+  socket.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'COMPLETED', resultPayload: {} });
+  await settle();
+  await settle();
+
+  assert.equal(socket.readyState, 3);
+  assert.equal(state.posted.includes('paypal_reader_confirm_payment'), false);
+  assert.equal(state.placeOrderClicks, 0);
+  assert.equal(nodes.start.disabled, false);
 });
