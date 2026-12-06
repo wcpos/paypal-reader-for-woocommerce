@@ -35,6 +35,9 @@ jobs:
       - name: Check frontend JavaScript syntax
         run: node --check assets/js/payment.js
 
+      - name: Run frontend JavaScript tests
+        run: node --test tests/js/payment.test.js
+
       - name: Build installable plugin zip
         run: ./scripts/build-plugin-zip.sh
 
