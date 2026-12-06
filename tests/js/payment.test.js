@@ -31,6 +31,8 @@ class FakeSocket {
     setTimeout(() => { this.readyState = 3; if (this.listeners.close) this.listeners.close(); }, 0);
   }
   open() { this.readyState = 1; this.listeners.open(); }
+  // The connection ends from the far side, with no payment result.
+  drop() { this.readyState = 3; if (this.listeners.close) this.listeners.close(); }
   // A browser delivers no message to a socket that is closing or closed.
   receive(type, payload) { if (this.readyState === 1) this.listeners.message({ data: JSON.stringify({ messageType: type, messagePayload: payload }) }); }
 }
@@ -172,4 +174,39 @@ test('a slow cancel answer does not close the next payment\'s socket', async () 
   assert.equal(second.readyState, 1, 'The old cancel answer must not close the new socket.');
   assert.deepEqual(second.sent, ['STATUS_REQUEST', 'PAYMENT_REQUEST']);
   assert.equal(nodes.start.disabled, true, 'Start stays disabled while the new payment runs.');
+});
+
+test('a cancel answer after the socket dropped with no result offers Start again', async () => {
+  const { nodes, state } = await panel({ holdCancel: true });
+  const socket = await startAndRequestPayment(nodes, state);
+  const cancelling = nodes.cancel.listeners.click();
+  await settle();
+  socket.drop();
+  await settle();
+
+  state.releaseCancel();
+  await cancelling;
+  await settle();
+
+  assert.equal(nodes.start.disabled, false, 'Start must be offered again.');
+  assert.equal(nodes.cancel.disabled, true);
+});
+
+test('a reader result before the cancel answer, with no new start, ends as on main', async () => {
+  const { nodes, state } = await panel({ holdCancel: true });
+  const socket = await startAndRequestPayment(nodes, state);
+  const cancelling = nodes.cancel.listeners.click();
+  await settle();
+  socket.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'CANCELED' });
+  await settle();
+
+  state.releaseCancel();
+  await cancelling;
+  await settle();
+
+  // Recorded from origin/main's payment.js: the answer re-sets the status and the buttons.
+  assert.equal(nodes.start.disabled, false);
+  assert.equal(nodes.cancel.disabled, true);
+  assert.equal(nodes.status.textContent, 'Payment canceled.');
+  assert.equal(socket.readyState, 3);
 });
