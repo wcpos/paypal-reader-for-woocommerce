@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace WCPOS\WooCommercePOS\PayPalReader;
 
+use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
 use WCPOS\WooCommercePOS\PayPalReader\Services\AttemptStore;
 use WCPOS\WooCommercePOS\PayPalReader\Services\MockReaderService;
 use WCPOS\WooCommercePOS\PayPalReader\Services\PaymentWorkflowService;
 use WCPOS\WooCommercePOS\PayPalReader\Services\ReaderLinksService;
 use WCPOS\WooCommercePOS\PayPalReader\Services\ReaderSessionService;
 use WCPOS\WooCommercePOS\PayPalReader\Services\ZettleApiClient;
+use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 
 class AjaxHandler {
     private const CONFIRM_WINDOW = 900; // 15 minutes; front desk ruling, 5 Dec 2026.
@@ -144,27 +146,33 @@ class AjaxHandler {
 
         $internal_trace_id = 'prwc-' . $order->get_id() . '-' . wp_generate_password(12, false, false);
 
-        $order->update_meta_data('_prwc_reader_id', $reader_id);
-        $order->update_meta_data('_prwc_internal_trace_id', $internal_trace_id);
-        $order->update_meta_data('_prwc_payment_state', 'pending');
-        $order->update_meta_data('_prwc_started_amount', $amount);
-        $order->update_meta_data('_prwc_started_at', time());
-        $order->save();
-        $order->add_order_note(sprintf('PayPal Reader: started live payment on reader %s (trace %s)', $reader_id, $internal_trace_id));
+        // A confirm can land while open_session waits: decide again on the stored order, under the lock.
+        $this->send_locked((int) $order->get_id(), static function ($order) use ($reader_id, $internal_trace_id, $amount, $currency, $cashier_id, $channel_id, $session): array {
+            if ($order->is_paid() || (string) $order->get_meta('_prwc_payment_state') === 'completed') {
+                return [false, __('This order already has a confirmed reader payment. Place the order instead of charging again.', 'paypal-reader-for-woocommerce')];
+            }
+            $order->update_meta_data('_prwc_reader_id', $reader_id);
+            $order->update_meta_data('_prwc_internal_trace_id', $internal_trace_id);
+            $order->update_meta_data('_prwc_payment_state', 'pending');
+            $order->update_meta_data('_prwc_started_amount', $amount);
+            $order->update_meta_data('_prwc_started_at', time());
+            $order->save();
+            $order->add_order_note(sprintf('PayPal Reader: started live payment on reader %s (trace %s)', $reader_id, $internal_trace_id));
 
-        wp_send_json_success([
-            'transport'       => 'zettle-ws',
-            'cashierToken'    => CashierGate::mint($order, $cashier_id),
-            'wsUrl'           => $session['location'],
-            'linkId'          => $reader_id,
-            'channelId'       => $channel_id,
-            'accessToken'     => $session['accessToken'],
-            'expiresAt'       => $session['expiresAt'],
-            'internalTraceId' => $internal_trace_id,
-            'amount'          => $amount,
-            'currency'        => $currency,
-            'tippingType'     => 'NONE',
-        ]);
+            return [true, [
+                'transport'       => 'zettle-ws',
+                'cashierToken'    => CashierGate::mint($order, $cashier_id),
+                'wsUrl'           => $session['location'],
+                'linkId'          => $reader_id,
+                'channelId'       => $channel_id,
+                'accessToken'     => $session['accessToken'],
+                'expiresAt'       => $session['expiresAt'],
+                'internalTraceId' => $internal_trace_id,
+                'amount'          => $amount,
+                'currency'        => $currency,
+                'tippingType'     => 'NONE',
+            ]];
+        });
     }
 
     private function cashier_user($order): int {
@@ -186,25 +194,29 @@ class AjaxHandler {
             return;
         }
 
+        $this->send_locked((int) $order->get_id(), function ($order): array {
+            return $this->confirm_attempt($order);
+        });
+    }
+
+    /** Decide a posted reader result on the stored order, under the order lock. Returns [success, data]. */
+    private function confirm_attempt($order): array {
         $posted_trace = isset($_POST['internal_trace_id']) && is_string($_POST['internal_trace_id'])
             ? sanitize_text_field(wp_unslash($_POST['internal_trace_id'])) : '';
         $stored_trace = (string) $order->get_meta('_prwc_internal_trace_id');
         // A cancel request is not final: a COMPLETED result for the same trace can still arrive after it.
         if ($order->is_paid() || !in_array($order->get_meta('_prwc_payment_state'), ['pending', 'canceled'], true)
             || $stored_trace === '' || !hash_equals($stored_trace, $posted_trace)) {
-            wp_send_json_error(__('No payment is waiting for confirmation.', 'paypal-reader-for-woocommerce'));
-            return;
+            return [false, __('No payment is waiting for confirmation.', 'paypal-reader-for-woocommerce')];
         }
 
         $raw = isset($_POST['result']) ? wp_unslash($_POST['result']) : '';
         if (!is_string($raw) || $raw === '') {
-            wp_send_json_error(__('Missing payment result payload.', 'paypal-reader-for-woocommerce'));
-            return;
+            return [false, __('Missing payment result payload.', 'paypal-reader-for-woocommerce')];
         }
         $result = json_decode($raw, true);
         if (!is_array($result)) {
-            wp_send_json_error(__('Payment result payload was not valid JSON.', 'paypal-reader-for-woocommerce'));
-            return;
+            return [false, __('Payment result payload was not valid JSON.', 'paypal-reader-for-woocommerce')];
         }
 
         $status = (string) ($result['resultStatus'] ?? '');
@@ -214,8 +226,7 @@ class AjaxHandler {
             $order->update_meta_data('_prwc_payment_state', 'failed');
             $order->save();
             $order->add_order_note('PayPal Reader: payment did not complete (status: ' . ($status ?: 'unknown') . ').');
-            wp_send_json_error(__('Payment did not complete.', 'paypal-reader-for-woocommerce'));
-            return;
+            return [false, __('Payment did not complete.', 'paypal-reader-for-woocommerce')];
         }
 
         $charged_message = __('The reader charged the card, but this order was not marked paid. Do not charge the card again: check the payment in Zettle and refund it there if needed.', 'paypal-reader-for-woocommerce');
@@ -235,8 +246,7 @@ class AjaxHandler {
                 $reported_amount,
                 $expected_amount
             ));
-            wp_send_json_error($charged_message);
-            return;
+            return [false, $charged_message];
         }
 
         $started_at = (int) $order->get_meta('_prwc_started_at');
@@ -244,30 +254,26 @@ class AjaxHandler {
             $order->update_meta_data('_prwc_payment_state', 'expired');
             $order->save();
             $order->add_order_note(sprintf('PayPal Reader: the reader reported card payment %s as charged, but the attempt is older than 15 minutes; not marked paid.', $card_payment_uuid !== '' ? $card_payment_uuid : 'n/a'));
-            wp_send_json_error($charged_message);
-            return;
+            return [false, $charged_message];
         }
 
         if ($card_payment_uuid === '' || strlen($card_payment_uuid) > 128) {
             $order->update_meta_data('_prwc_payment_state', 'missing_payment_id');
             $order->save();
             $order->add_order_note('PayPal Reader: the reader reported the card as charged but gave no usable card payment id; not marked paid. Check the payment in Zettle.');
-            wp_send_json_error($charged_message);
-            return;
+            return [false, $charged_message];
         }
 
         $holder = $this->claim_card_payment($card_payment_uuid, (int) $order->get_id());
         if ($holder === 0) {
             $order->add_order_note(sprintf('PayPal Reader: the reader reported card payment %s as charged, but it could not be recorded; not marked paid.', $card_payment_uuid));
-            wp_send_json_error($charged_message);
-            return;
+            return [false, $charged_message];
         }
         if ($holder !== (int) $order->get_id()) {
             $order->update_meta_data('_prwc_payment_state', 'duplicate_payment');
             $order->save();
             $order->add_order_note(sprintf('PayPal Reader: the reader reported card payment %s as charged, but it is already recorded on order #%d; not marked paid.', $card_payment_uuid, $holder));
-            wp_send_json_error($charged_message);
-            return;
+            return [false, $charged_message];
         }
 
         $tracking_id = (string) ($payload['trackingId'] ?? '');
@@ -279,10 +285,10 @@ class AjaxHandler {
         $order->save();
         $order->add_order_note('PayPal Reader payment confirmed at the till. Not verified with PayPal.');
 
-        wp_send_json_success([
+        return [true, [
             'state' => 'completed',
             'card_payment_uuid' => $card_payment_uuid,
-        ]);
+        ]];
     }
 
     /**
@@ -347,14 +353,34 @@ class AjaxHandler {
 
         // In live mode the browser sent CANCEL_PAYMENT_REQUEST over the
         // WebSocket directly; PHP just records the outcome.
-        if ($order->get_meta('_prwc_payment_state') !== 'pending') {
-            wp_send_json_error(__('This payment is already confirmed or finished; it was not cancelled.', 'paypal-reader-for-woocommerce'));
+        $this->send_locked((int) $order->get_id(), static function ($order): array {
+            if ($order->get_meta('_prwc_payment_state') !== 'pending') {
+                return [false, __('This payment is already confirmed or finished; it was not cancelled.', 'paypal-reader-for-woocommerce')];
+            }
+            $order->update_meta_data('_prwc_payment_state', 'canceled');
+            $order->save();
+            $order->add_order_note('PayPal Reader: payment canceled by merchant request.');
+            return [true, ['state' => 'canceled']];
+        });
+    }
+
+    /**
+     * Run $decide on the stored order under Free's order lock, then send its [success, data] answer once the lock
+     * is released: wp_send_json_*() exits, so it must never run while the lock is held.
+     */
+    private function send_locked(int $order_id, callable $decide): void {
+        $lock = Order_Lock::instance();
+        if (!$lock->acquire($order_id)) {
+            wp_send_json_error(__('Another request is updating this order. Try again in a moment.', 'paypal-reader-for-woocommerce'));
             return;
         }
-        $order->update_meta_data('_prwc_payment_state', 'canceled');
-        $order->save();
-        $order->add_order_note('PayPal Reader: payment canceled by merchant request.');
-        wp_send_json_success(['state' => 'canceled']);
+        try {
+            $order = Order_Meta_Store::fresh($order_id);
+            [$success, $data] = $order ? $decide($order) : [false, __('Invalid order access.', 'paypal-reader-for-woocommerce')];
+        } finally {
+            $lock->release($order_id);
+        }
+        $success ? wp_send_json_success($data) : wp_send_json_error($data);
     }
 
     public function pair_reader(): void {
