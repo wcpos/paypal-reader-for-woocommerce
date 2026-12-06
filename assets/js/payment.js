@@ -17,6 +17,7 @@
   let transport = null;
   let pollTimer = null;
   let socket = null;
+  let paymentRequested = false; // whether the current socket has sent PAYMENT_REQUEST
 
   function log(message) {
     if (!logNode) return;
@@ -184,6 +185,7 @@
 
     const ws = new WebSocket(session.wsUrl);
     socket = ws;
+    paymentRequested = false;
 
     socket.addEventListener('open', () => {
       // Query the reader state; PAYMENT_REQUEST should only be sent once
@@ -219,6 +221,7 @@
           log(`Reader state: ${state}`);
           if (state === 'READY' || state === 'IDLE') {
             setStatus(strings.readerReady || 'Reader ready. Requesting payment…');
+            paymentRequested = true;
             sendSocket({
               messageType: 'PAYMENT_REQUEST',
               messagePayload: {
@@ -318,10 +321,12 @@
         const result = await request('paypal_reader_cancel_payment', {});
         setStatus(result.cancel_behavior ? `Cancel result: ${result.cancel_behavior}` : (strings.paymentCanceled || 'Payment canceled.'));
 
-        // The socket stays open: a cancel request is not final, and a COMPLETED result can still arrive.
         if ((result.state || 'canceled') === 'canceled') {
           clearInterval(pollTimer);
           pollTimer = null;
+          // A requested payment stays heard: the cancel is not final and a COMPLETED result can still arrive.
+          // A payment not yet requested must never be sent, so that socket is closed.
+          if (!paymentRequested) closeSocket();
           resetButtons();
         }
       } catch (error) {
