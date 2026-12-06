@@ -312,8 +312,11 @@
         if (transport === 'zettle-ws' && socket && socket.readyState === WebSocket.OPEN) {
           sendSocket({ messageType: 'CANCEL_PAYMENT_REQUEST' });
         }
+        const canceledSocket = socket;
 
         const result = await request('paypal_reader_cancel_payment', {});
+        // The reader's own result, or a new start, has taken over since: this answer is not about that socket.
+        if (socket !== canceledSocket) return;
         setStatus(result.cancel_behavior ? `Cancel result: ${result.cancel_behavior}` : (strings.paymentCanceled || 'Payment canceled.'));
 
         if ((result.state || 'canceled') === 'canceled') {
