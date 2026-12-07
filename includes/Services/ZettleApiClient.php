@@ -97,10 +97,12 @@ class ZettleApiClient {
             $args['body'] = wp_json_encode($body);
         }
 
+        $started = microtime(true);
         $response = wp_remote_request($url, $args);
+        $timing = ['ms' => (int) round((microtime(true) - $started) * 1000)];
 
         if (is_wp_error($response)) {
-            Logger::log('Zettle ' . $method . ' ' . $path . ' failed: ' . $response->get_error_message());
+            Logger::error('Zettle ' . $method . ' ' . $path . ' failed: ' . $response->get_error_message(), $timing);
             throw new \RuntimeException('Zettle API request failed: ' . $response->get_error_message());
         }
 
@@ -114,10 +116,12 @@ class ZettleApiClient {
 
         if ($status >= 400) {
             $raw = (string) wp_remote_retrieve_body($response);
-            Logger::log('Zettle ' . $method . ' ' . $path . ' returned ' . $status . ': ' . $raw);
+            // Redacted, and capped by Logger::MAX_LINE_BYTES.
+            Logger::error('Zettle ' . $method . ' ' . $path . ' returned HTTP ' . $status, $timing + ['body' => $raw]);
             throw new \RuntimeException('Zettle API returned HTTP ' . $status . ': ' . $raw);
         }
 
+        Logger::info('Zettle ' . $method . ' ' . $path . ' returned HTTP ' . $status, $timing);
         if ($status === 204 || $status === 205) {
             return null;
         }
@@ -129,6 +133,7 @@ class ZettleApiClient {
     }
 
     private function oauth_exchange(): array {
+        $started = microtime(true);
         $response = wp_remote_post(self::OAUTH_URL, [
             'headers' => [
                 'Content-Type' => 'application/x-www-form-urlencoded',
@@ -142,7 +147,9 @@ class ZettleApiClient {
             'timeout' => 15,
         ]);
 
+        $timing = ['ms' => (int) round((microtime(true) - $started) * 1000)];
         if (is_wp_error($response)) {
+            Logger::error('Zettle OAuth token exchange failed: ' . $response->get_error_message(), $timing);
             throw new \RuntimeException('Zettle OAuth exchange failed: ' . $response->get_error_message());
         }
 
@@ -150,9 +157,12 @@ class ZettleApiClient {
         $raw    = (string) wp_remote_retrieve_body($response);
 
         if ($status < 200 || $status >= 300) {
+            Logger::error('Zettle OAuth token exchange returned HTTP ' . $status, $timing + ['body' => $raw]);
             throw new \RuntimeException('Zettle OAuth exchange returned HTTP ' . $status . ': ' . $raw);
         }
 
+        // Never the body: it holds the access token.
+        Logger::info('Zettle OAuth token exchange returned HTTP ' . $status, $timing);
         $decoded = json_decode($raw, true);
         if (!is_array($decoded)) {
             throw new \RuntimeException('Zettle OAuth response was not valid JSON.');

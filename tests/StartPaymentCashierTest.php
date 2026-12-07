@@ -52,6 +52,14 @@ return [
     'start payment: a logged-in cashier receives a fresh token' => function () use ($start): void {
         assert_same(true, $start('cookie_cashier')['fresh_token_valid'] ?? null);
     },
+    'start payment: the reader session log line names the WebSocket scheme and host only' => function () use ($start): void {
+        $all = implode("\n", $start('valid_token')['logs']);
+        assert_true(strpos($all, 'start_payment: reader session opened') !== false, $all);
+        assert_true(strpos($all, '"ws_host":"wss://reader.example.test"') !== false, $all);
+        foreach (['PATH-TICKET', 'QUERY-TICKET', 'MERCHANT-SECRET-TOKEN'] as $secret) {
+            assert_true(strpos($all, $secret) === false, "{$secret} must not be logged: {$all}");
+        }
+    },
     'start payment: a paid order is refused without opening a reader session' => function () use ($start, $refused): void {
         $r = $start('paid_token');
         $refused($r, 'paid order');

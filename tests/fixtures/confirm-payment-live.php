@@ -14,6 +14,7 @@ namespace {
     $GLOBALS['prwc_meta_updates'] = [];
     $GLOBALS['prwc_notes'] = [];
     $GLOBALS['prwc_add_option_called'] = false;
+    $GLOBALS['prwc_logs'] = [];
 
     $wpdb = new class {
         public $options = 'wp_options';
@@ -87,6 +88,10 @@ namespace {
         public function save(): void { $GLOBALS['prwc_saved'] = true; }
     }
     class PrwcStop extends \Exception {}
+    class PrwcLogCapture {
+        public function __call($level, $args) { $GLOBALS['prwc_logs'][] = $level . ' ' . $args[0]; }
+    }
+    function wc_get_logger() { return new PrwcLogCapture(); }
 
     function __($text, $domain = null) { return $text; }
     function add_action(...$args): void {}
@@ -158,7 +163,17 @@ namespace {
             ],
         ]),
     ];
-    if (!in_array($caller, ['key_only', 'cookie_cashier', 'cancel_key_only'], true)) {
+    // WordPress slashes $_POST; the handler unslashes it.
+    if ($caller === 'log_valid' || $caller === 'log_key_only') {
+        $_POST['entries'] = addslashes((string) json_encode([
+            ['at' => '2026-12-07T10:00:00.000Z', 'event' => 'ws_sent', 'detail' => ['messageType' => 'PAYMENT_REQUEST', 'messagePayload' => ['accessToken' => 'SECRET-SENT', 'amount' => '1000']]],
+            ['at' => '2026-12-07T10:00:01.000Z', 'event' => 'ws_received', 'detail' => json_encode(['messageType' => 'PAYMENT_RESULT_RESPONSE', 'messagePayload' => ['resultStatus' => 'COMPLETED', 'deep' => ['accessToken' => 'SECRET-RAW'], 'resultPayload' => ['CARD_PAYMENT_UUID' => 'u-1']]])],
+            ['at' => "2026-12-07T10:00:02.000Z\nFAKE", 'event' => "ws_close\norder=99 forged", 'detail' => ['code' => 1006, 'reason' => '', 'wasClean' => false]],
+        ]));
+    } elseif ($caller === 'log_flood') {
+        $_POST['entries'] = addslashes((string) json_encode(array_fill(0, 60, ['at' => 'x', 'event' => 'ws_received', 'detail' => str_repeat('y', 20000)])));
+    }
+    if (!in_array($caller, ['key_only', 'cookie_cashier', 'cancel_key_only', 'log_key_only'], true)) {
         $_POST['cashier_token'] = CashierGate::mint(
             new PrwcConfirmOrder($caller === 'other_order_token' ? 22 : 21),
             7,
@@ -174,7 +189,9 @@ namespace {
     }
 
     try {
-        if (strpos($caller, 'cancel_') === 0) {
+        if (strpos($caller, 'log_') === 0) {
+            (new AjaxHandler())->log_trace();
+        } elseif (strpos($caller, 'cancel_') === 0) {
             (new AjaxHandler())->cancel_payment();
         } else {
             (new AjaxHandler())->confirm_payment();
@@ -195,5 +212,6 @@ namespace {
         'notes' => $GLOBALS['prwc_notes'],
         'claim' => $wpdb->store[$claim_name] ?? null,
         'add_option_called' => $GLOBALS['prwc_add_option_called'],
+        'logs' => $GLOBALS['prwc_logs'],
     ]);
 }
