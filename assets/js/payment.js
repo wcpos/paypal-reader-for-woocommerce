@@ -71,7 +71,8 @@
 
   /** Fire-and-forget: never awaited by the payment flow, every failure swallowed. */
   function sendTrace(body, beacon) {
-    if (beacon && typeof navigator !== 'undefined' && navigator.sendBeacon && navigator.sendBeacon(config.ajaxUrl, body)) return;
+    // A URLSearchParams beacon is sent form-encoded; a string would go as text/plain and WordPress would see no fields.
+    if (beacon && typeof navigator !== 'undefined' && navigator.sendBeacon && navigator.sendBeacon(config.ajaxUrl, new URLSearchParams(body))) return;
     const keepalive = keepaliveBytes + body.length <= TRACE_BODY_MAX; // over the quota, a plain fetch still arrives
     if (keepalive) keepaliveBytes += body.length;
     const headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };

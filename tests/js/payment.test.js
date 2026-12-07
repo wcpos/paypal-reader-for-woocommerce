@@ -47,7 +47,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
  * Load the panel and wait for its reader list. `holdCancel` keeps the cancel request unanswered until released;
  * `logPost` makes the trace log post 'reject' or 'hang' forever.
  */
-async function panel({ holdCancel = false, logPost = 'ok', traces = null } = {}) {
+async function panel({ holdCancel = false, logPost = 'ok', traces = null, beacon = null } = {}) {
   const nodes = { status: element(), readers: element(), log: element(), start: element(), cancel: element() };
   const root = {
     querySelector(selector) {
@@ -60,7 +60,7 @@ async function panel({ holdCancel = false, logPost = 'ok', traces = null } = {})
       }[selector];
     },
   };
-  const state = { posted: [], bodies: [], raw: [], placeOrderClicks: 0, sockets: [], releaseCancel: null };
+  const state = { posted: [], bodies: [], raw: [], beacons: [], windowListeners: {}, placeOrderClicks: 0, sockets: [], releaseCancel: null };
   const document = {
     querySelector(selector) {
       if (selector === '.paypal-reader-terminal') return root;
@@ -91,10 +91,17 @@ async function panel({ holdCancel = false, logPost = 'ok', traces = null } = {})
   function WebSocket(url) { return new FakeSocket(url, state.sockets); }
   WebSocket.OPEN = 1;
   const context = {
-    window: { paypalReaderData: { nonce: 'n', orderId: 21, orderKey: 'k', ajaxUrl: '/admin-ajax.php', amount: 1000, strings: {} } },
+    window: {
+      paypalReaderData: { nonce: 'n', orderId: 21, orderKey: 'k', ajaxUrl: '/admin-ajax.php', amount: 1000, strings: {} },
+      addEventListener(type, fn) { state.windowListeners[type] = fn; },
+    },
     document, fetch, URLSearchParams, WebSocket,
     setTimeout: (fn) => setTimeout(fn, 0), setInterval, clearInterval, Date, JSON, Array, Object, String, Error, console,
   };
+  if (beacon) {
+    // `beacon` is what sendBeacon answers: 'accept' queues the post, 'refuse' returns false as over the quota.
+    context.navigator = { sendBeacon(url, body) { state.beacons.push(body); return beacon === 'accept'; } };
+  }
   vm.createContext(context);
   vm.runInContext(SOURCE, context);
   await settle();
@@ -379,4 +386,31 @@ test('every trace post stays under the byte limit and no entry is lost', async (
     .map((entry) => JSON.parse(entry.detail).messagePayload.step);
   assert.deepEqual(steps, Array.from({ length: 20 }, (_, i) => i));
   assert.equal(state.placeOrderClicks, 1);
+});
+
+test('pagehide sends the buffered trace as a form-encoded beacon', async () => {
+  const { nodes, state } = await panel({ beacon: 'accept' });
+  await startAndRequestPayment(nodes, state);
+  state.windowListeners.pagehide();
+
+  // One beacon per trace id: Start (recorded before the session) has none, the socket events have the session's.
+  assert.deepEqual(state.beacons.map((body) => body.get('internal_trace_id')), ['', 'trace']);
+  for (const body of state.beacons) {
+    assert.ok(body instanceof URLSearchParams, 'A URLSearchParams beacon is sent as application/x-www-form-urlencoded.');
+    assert.equal(body.get('action'), 'paypal_reader_log');
+  }
+  const events = state.beacons.flatMap((body) => JSON.parse(body.get('entries'))).map((entry) => entry.event);
+  for (const event of ['start', 'ws_connect', 'ws_open', 'ws_sent', 'ws_received']) assert.ok(events.includes(event), events.join(', '));
+  assert.equal(state.posted.includes('paypal_reader_log'), false, 'An accepted beacon is not posted again.');
+});
+
+test('a refused beacon posts the buffered trace through fetch', async () => {
+  const { nodes, state } = await panel({ beacon: 'refuse' });
+  await startAndRequestPayment(nodes, state);
+  state.windowListeners.pagehide();
+  await settle();
+
+  assert.equal(state.beacons.length, 2, 'Each trace id\'s beacon was tried first.');
+  const events = traceEntries(state).map((entry) => entry.event);
+  for (const event of ['start', 'ws_connect', 'ws_open', 'ws_sent', 'ws_received']) assert.ok(events.includes(event), events.join(', '));
 });
