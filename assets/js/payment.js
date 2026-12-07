@@ -34,7 +34,7 @@
       .replace(/Bearer\s+[\w.~+/-]+=*/gi, 'Bearer [redacted]')
       .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[redacted]')
       .replace(/((?:wss?|https?):\/\/[^\s"'?#]+)[?#][^\s"']*/gi, '$1?[redacted]')
-      .replace(/("?(?:[\w-]*(?:token|secret|assertion|password|nonce|order_?key|api_?key|jwt)[\w-]*|authorization)"?\s*[:=]\s*)("[^"]*"?|[^\s",&}]+)/gi, '$1"[redacted]"');
+      .replace(/("?(?:[\w-]*(?:token|secret|assertion|password|nonce|order_?key|api_?key|jwt)[\w-]*|authorization)"?\s*[:=]\s*)("[^"]*"?|(?:[A-Za-z]+\s+)?[^\s",&}]+)/gi, '$1"[redacted]"');
   }
 
   /** Secret keys lose their values at any depth; JSON text is redacted by key, other text is scrubbed. */
@@ -126,9 +126,10 @@
     }, extra || {}));
   }
 
-  function request(action, extra) {
+  /** `attemptTrace`: the attempt a failure belongs to, when it may answer after a new attempt started. */
+  function request(action, extra, attemptTrace) {
     return post(action, extra).catch((error) => {
-      record('ajax_failed', { action: action, error: error && error.message });
+      record('ajax_failed', { action: action, error: error && error.message }, attemptTrace);
       throw error;
     });
   }
@@ -431,6 +432,7 @@
 
   if (cancelButton) {
     cancelButton.addEventListener('click', async () => {
+      const cancelTrace = traceId;
       record('cancel', { socketOpen: !!(socket && socket.readyState === WebSocket.OPEN) });
       try {
         if (transport === 'zettle-ws' && socket && socket.readyState === WebSocket.OPEN) {
@@ -438,7 +440,7 @@
         }
         const startsAtCancel = starts;
 
-        const result = await request('paypal_reader_cancel_payment', {});
+        const result = await request('paypal_reader_cancel_payment', {}, cancelTrace);
         // A new payment was started since this cancel was sent: the answer is not about it.
         if (starts !== startsAtCancel) return;
         setStatus(result.cancel_behavior ? `Cancel result: ${result.cancel_behavior}` : (strings.paymentCanceled || 'Payment canceled.'));

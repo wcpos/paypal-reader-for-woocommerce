@@ -367,7 +367,9 @@ class AjaxHandler {
 
         // In live mode the browser sent CANCEL_PAYMENT_REQUEST over the
         // WebSocket directly; PHP just records the outcome.
-        $this->send_locked('cancel_payment', (int) $order->get_id(), static function ($order) use ($log): array {
+        $this->send_locked('cancel_payment', (int) $order->get_id(), static function ($order): array {
+            // From the stored order under the lock: a concurrent start may have replaced the trace.
+            $log = ['order_id' => $order->get_id(), 'trace' => (string) $order->get_meta('_prwc_internal_trace_id')];
             if ($order->get_meta('_prwc_payment_state') !== 'pending') {
                 Logger::warning('cancel_payment refused: the attempt is not pending', $log + ['state' => $order->get_meta('_prwc_payment_state')]);
                 return [false, __('This payment is already confirmed or finished; it was not cancelled.', 'paypal-reader-for-woocommerce')];

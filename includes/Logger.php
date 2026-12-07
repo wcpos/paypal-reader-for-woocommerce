@@ -17,8 +17,8 @@ class Logger {
     /** Keys whose values are credentials: access/OAuth tokens, the JWT assertion, cashier token, order key, nonce. */
     private const SECRET_KEY = '/token|secret|assertion|password|nonce|^authorization$|order_?key|api_?key|jwt/i';
 
-    /** The same keys inside free text, as `key: value` or `"key":"value"`. */
-    private const SECRET_PAIR = '/("?(?:[\w-]*(?:token|secret|assertion|password|nonce|order_?key|api_?key|jwt)[\w-]*|authorization)"?\s*[:=]\s*)("[^"]*"?|[^\s",&}]+)/i';
+    /** The same keys inside free text, as `key: value` or `"key":"value"`; an unquoted value may lead with a scheme word (`Basic …`). */
+    private const SECRET_PAIR = '/("?(?:[\w-]*(?:token|secret|assertion|password|nonce|order_?key|api_?key|jwt)[\w-]*|authorization)"?\s*[:=]\s*)("[^"]*"?|(?:[A-Za-z]+\s+)?[^\s",&}]+)/i';
 
     /** Deeper than any reader message; stops a hostile payload recursing without end. */
     private const MAX_DEPTH = 12;

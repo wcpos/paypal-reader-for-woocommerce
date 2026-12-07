@@ -60,6 +60,12 @@ return [
         assert_true(strpos($clean, 'wss://reader.zettle.test/ws/abc') !== false, $clean);
         assert_true(strpos($clean, 'HTTP 401') !== false, $clean);
     },
+    'logger: an Authorization value with a scheme word loses its credential' => function (): void {
+        foreach (['Authorization: Basic dXNlcjpwYXNz', 'authorization=Basic dXNlcjpwYXNz'] as $text) {
+            $clean = Logger::redact_text($text);
+            assert_true(strpos($clean, 'dXNlcjpwYXNz') === false, $clean);
+        }
+    },
     'logger: one line per event, prefixed with order and trace, at the given level' => function () use ($capture): void {
         $lines = $capture(static function (): void {
             Logger::warning('confirm_payment refused: no payment is waiting', ['order_id' => 21, 'trace' => 'prwc-21-T', 'state' => 'pending', 'accessToken' => 'SECRET-1']);

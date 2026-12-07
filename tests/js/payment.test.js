@@ -47,7 +47,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
  * Load the panel and wait for its reader list. `holdCancel` keeps the cancel request unanswered until released;
  * `logPost` makes the trace log post 'reject' or 'hang' forever.
  */
-async function panel({ holdCancel = false, logPost = 'ok', traces = null, beacon = null } = {}) {
+async function panel({ holdCancel = false, logPost = 'ok', traces = null, beacon = null, failCancel = false } = {}) {
   const nodes = { status: element(), readers: element(), log: element(), start: element(), cancel: element() };
   const root = {
     querySelector(selector) {
@@ -84,6 +84,9 @@ async function panel({ holdCancel = false, logPost = 'ok', traces = null, beacon
     if (action === 'paypal_reader_log' && logPost === 'hang') await new Promise(() => {});
     if (action === 'paypal_reader_cancel_payment' && holdCancel) {
       await new Promise((resolve) => { state.releaseCancel = resolve; });
+    }
+    if (action === 'paypal_reader_cancel_payment' && failCancel) {
+      return { json: async () => ({ success: false, data: 'Cancel failed.' }) };
     }
     const data = action === 'paypal_reader_start_payment' && traces ? Object.assign({}, answers[action], { internalTraceId: traces.shift() }) : answers[action];
     return { json: async () => ({ success: true, data: data }) };
@@ -413,4 +416,41 @@ test('a refused beacon posts the buffered trace through fetch', async () => {
   assert.equal(state.beacons.length, 2, 'Each trace id\'s beacon was tried first.');
   const events = traceEntries(state).map((entry) => entry.event);
   for (const event of ['start', 'ws_connect', 'ws_open', 'ws_sent', 'ws_received']) assert.ok(events.includes(event), events.join(', '));
+});
+
+test('an Authorization value with a scheme word is traced without its credential', async () => {
+  const { nodes, state } = await panel();
+  const socket = await startAndRequestPayment(nodes, state);
+  socket.listeners.message({ data: 'Authorization: Basic dXNlcjpwYXNz' });
+  socket.listeners.message({ data: 'authorization=Basic dXNlcjpwYXNz' });
+  socket.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'COMPLETED', resultPayload: {} });
+  await settle();
+  await settle();
+
+  const text = JSON.stringify(traceEntries(state));
+  assert.ok(text.includes('Authorization'), 'The raw messages are traced.');
+  assert.ok(!text.includes('dXNlcjpwYXNz'), text);
+});
+
+test('a cancel that fails after a new start is traced under the cancelled attempt', async () => {
+  const { nodes, state } = await panel({ holdCancel: true, failCancel: true, traces: ['trace-1', 'trace-2'] });
+  const first = await startAndRequestPayment(nodes, state);
+  const cancelling = nodes.cancel.listeners.click();
+  await settle();
+  first.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'CANCELED' });
+  await settle();
+  await nodes.start.listeners.click();
+  await settle();
+  state.sockets[1].open();
+  await settle();
+
+  state.releaseCancel();
+  await cancelling;
+  await settle();
+
+  const failedUnder = state.bodies
+    .filter((body) => body.get('action') === 'paypal_reader_log')
+    .filter((body) => JSON.parse(body.get('entries')).some((entry) => entry.event === 'ajax_failed'))
+    .map((body) => body.get('internal_trace_id'));
+  assert.deepEqual(failedUnder, ['trace-1']);
 });
