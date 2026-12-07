@@ -163,7 +163,9 @@ class AjaxHandler {
             $order->update_meta_data('_prwc_started_at', time());
             $order->save();
             $order->add_order_note(sprintf('PayPal Reader: started live payment on reader %s (trace %s)', $reader_id, $internal_trace_id));
-            Logger::info('start_payment: reader session opened', $log + ['link' => $reader_id, 'channel' => $channel_id, 'amount' => $amount, 'currency' => $currency, 'ws_url' => $session['location'], 'expires_at' => $session['expiresAt']]);
+            // Scheme and host only: the session ticket may sit anywhere in the WebSocket URL.
+            $ws = parse_url((string) $session['location']) ?: [];
+            Logger::info('start_payment: reader session opened', $log + ['link' => $reader_id, 'channel' => $channel_id, 'amount' => $amount, 'currency' => $currency, 'ws_host' => ($ws['scheme'] ?? '') . '://' . ($ws['host'] ?? ''), 'expires_at' => $session['expiresAt']]);
 
             return [true, [
                 'transport'       => 'zettle-ws',

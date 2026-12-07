@@ -71,7 +71,7 @@ async function panel({ holdCancel = false, logPost = 'ok' } = {}) {
   };
   const answers = {
     paypal_reader_get_readers: { mode: 'live', transport: 'zettle-ws', readers: [{ id: 'link-1', label: 'Front till' }] },
-    paypal_reader_start_payment: { wsUrl: 'wss://reader.test/s?ticket=secret-ticket', accessToken: 'secret-access-token', internalTraceId: 'trace', amount: 1000, currency: 'USD' },
+    paypal_reader_start_payment: { wsUrl: 'wss://reader.test/PATH-TICKET/s?ticket=secret-ticket', accessToken: 'secret-access-token', internalTraceId: 'trace', amount: 1000, currency: 'USD' },
     paypal_reader_cancel_payment: { state: 'canceled' },
     paypal_reader_confirm_payment: { state: 'completed' },
   };
@@ -285,13 +285,27 @@ test('a payment attempt posts its reader trace, sent and received messages inclu
     assert.ok(events.includes(event), `${event} is traced: ${events.join(', ')}`);
   }
   const text = JSON.stringify(entries);
-  for (const sent of ['STATUS_REQUEST', 'PAYMENT_REQUEST', 'STATUS_RESPONSE', 'SOMETHING_NEW', 'unknown shape', 'u-1', 'wss://reader.test/s']) {
+  for (const sent of ['STATUS_REQUEST', 'PAYMENT_REQUEST', 'STATUS_RESPONSE', 'SOMETHING_NEW', 'unknown shape', 'u-1', 'wss://reader.test']) {
     assert.ok(text.includes(sent), `${sent} is in the trace`);
   }
   for (const secret of ['secret-access-token', 'secret-ticket', 'secret-from-reader']) {
     assert.ok(!text.includes(secret), `${secret} must be redacted`);
   }
   assert.equal(state.placeOrderClicks, 1);
+});
+
+test('the trace names the WebSocket scheme and host only, never a ticket in its path or query', async () => {
+  const { nodes, state } = await panel();
+  await startAndRequestPayment(nodes, state);
+  await nodes.cancel.listeners.click();
+  await settle();
+
+  const connect = traceEntries(state).find((entry) => entry.event === 'ws_connect');
+  assert.ok(connect, 'The connect is traced.');
+  assert.equal(JSON.parse(connect.detail).host, 'wss://reader.test');
+  const text = JSON.stringify(traceEntries(state));
+  assert.ok(!text.includes('PATH-TICKET'), 'A ticket in the URL path must not be traced.');
+  assert.ok(!text.includes('secret-ticket'), 'A ticket in the URL query must not be traced.');
 });
 
 test('a failing or hanging log post does not change the payment outcome', async () => {

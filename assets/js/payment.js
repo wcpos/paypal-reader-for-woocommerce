@@ -251,7 +251,13 @@
     setStatus(strings.connectingReader || 'Connecting to reader…');
 
     traceId = session.internalTraceId || '';
-    record('ws_connect', { url: session.wsUrl, linkId: session.linkId, amount: session.amount, currency: session.currency });
+    // Scheme and host only: the session ticket may sit anywhere in the WebSocket URL.
+    let wsHost = '';
+    try {
+      const parts = /^([a-z][\w+.-]*:\/\/)(?:[^/?#@]*@)?([^/?#]*)/i.exec(String(session.wsUrl));
+      wsHost = parts ? parts[1] + parts[2] : '';
+    } catch (e) { /* logging never breaks a payment */ }
+    record('ws_connect', { host: wsHost, linkId: session.linkId, amount: session.amount, currency: session.currency });
     const ws = new WebSocket(session.wsUrl);
     socket = ws;
 

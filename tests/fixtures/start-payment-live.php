@@ -22,6 +22,7 @@ namespace {
     $GLOBALS['prwc_saved'] = false;
     $GLOBALS['prwc_meta_updates'] = [];
     $GLOBALS['prwc_sessions_called'] = false;
+    $GLOBALS['prwc_logs'] = [];
 
     class WP_Error {
         public function get_error_message(): string { return 'error'; }
@@ -46,6 +47,10 @@ namespace {
         public function save(): void { $GLOBALS['prwc_saved'] = true; }
     }
     class PrwcStop extends \Exception {}
+    class PrwcLogCapture {
+        public function __call($level, $args) { $GLOBALS['prwc_logs'][] = $level . ' ' . $args[0]; }
+    }
+    function wc_get_logger() { return new PrwcLogCapture(); }
 
     function __($text, $domain = null) { return $text; }
     function add_action(...$args): void {}
@@ -71,7 +76,7 @@ namespace {
     function set_transient(...$args): bool { return true; }
     function delete_transient(...$args): bool { return true; }
     function wp_json_encode($value) { return json_encode($value); }
-    function wp_remote_request($url, $args = []) { $GLOBALS['prwc_sessions_called'] = true; return ['code' => 201, 'body' => json_encode(['location' => 'wss://reader.example.test/s/1', 'authorized' => []])]; }
+    function wp_remote_request($url, $args = []) { $GLOBALS['prwc_sessions_called'] = true; return ['code' => 201, 'body' => json_encode(['location' => 'wss://reader.example.test/s/PATH-TICKET-1?ticket=QUERY-TICKET-1', 'authorized' => []])]; }
     function wp_remote_post($url, $args = []) { return ['code' => 200, 'body' => json_encode(['access_token' => 'MERCHANT-SECRET-TOKEN', 'expires_in' => 7200])]; }
     function wp_remote_retrieve_response_code($response) { return $response['code']; }
     function wp_remote_retrieve_body($response) { return $response['body']; }
@@ -145,5 +150,6 @@ namespace {
         'started_amount'   => $GLOBALS['prwc_meta_updates']['_prwc_started_amount'] ?? null,
         'fresh_token_valid' => CashierGate::verify($data['cashierToken'] ?? '', new PrwcStartOrder(21)),
         'sessions_called'  => $GLOBALS['prwc_sessions_called'],
+        'logs'             => $GLOBALS['prwc_logs'],
     ]);
 }
