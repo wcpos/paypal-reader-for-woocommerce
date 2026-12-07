@@ -17,8 +17,10 @@ class Logger {
     /** Keys whose values are credentials: access/OAuth tokens, the JWT assertion, cashier token, order key, nonce. */
     private const SECRET_KEY = '/token|secret|assertion|password|nonce|^authorization$|order_?key|api_?key|jwt/i';
 
-    /** The same keys inside free text, as `key: value` or `"key":"value"`; an unquoted value may lead with a scheme word (`Basic …`). */
-    private const SECRET_PAIR = '/("?(?:[\w-]*(?:token|secret|assertion|password|nonce|order_?key|api_?key|jwt)[\w-]*|authorization)"?\s*[:=]\s*)("[^"]*"?|(?:[A-Za-z]+\s+)?[^\s",&}]+)/i';
+    /** The same keys inside free text, as `key: value` or `"key":"value"`. */
+    private const SECRET_PAIR = '/("?[\w-]*(?:token|secret|assertion|password|nonce|order_?key|api_?key|jwt)[\w-]*"?\s*[:=]\s*)("[^"]*"?|[^\s",&}]+)/i';
+    /** Only an Authorization value leads with a scheme word (`Basic …`); on other keys that word may be the next key. */
+    private const AUTHORIZATION_PAIR = '/("?authorization"?\s*[:=]\s*)("[^"]*"?|(?:[A-Za-z]+\s+)?[^\s",&}]+)/i';
 
     /** Deeper than any reader message; stops a hostile payload recursing without end. */
     private const MAX_DEPTH = 12;
@@ -85,8 +87,8 @@ class Logger {
             return (string) json_encode(self::redact($decoded, $depth + 1), self::JSON_FLAGS);
         }
         return (string) preg_replace(
-            ['/Bearer\s+[\w.~+\/-]+=*/i', '/eyJ[\w-]+\.[\w-]+\.[\w-]*/', '~((?:wss?|https?)://[^\s"\'?#]+)[?#][^\s"\']*~i', self::SECRET_PAIR],
-            ['Bearer [redacted]', '[redacted]', '$1?[redacted]', '$1"[redacted]"'],
+            ['/Bearer\s+[\w.~+\/-]+=*/i', '/eyJ[\w-]+\.[\w-]+\.[\w-]*/', '~((?:wss?|https?)://[^\s"\'?#]+)[?#][^\s"\']*~i', self::SECRET_PAIR, self::AUTHORIZATION_PAIR],
+            ['Bearer [redacted]', '[redacted]', '$1?[redacted]', '$1"[redacted]"', '$1"[redacted]"'],
             $text
         );
     }

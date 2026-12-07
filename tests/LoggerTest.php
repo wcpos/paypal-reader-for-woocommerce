@@ -60,10 +60,20 @@ return [
         assert_true(strpos($clean, 'wss://reader.zettle.test/ws/abc') !== false, $clean);
         assert_true(strpos($clean, 'HTTP 401') !== false, $clean);
     },
-    'logger: an Authorization value with a scheme word loses its credential' => function (): void {
-        foreach (['Authorization: Basic dXNlcjpwYXNz', 'authorization=Basic dXNlcjpwYXNz'] as $text) {
+    'logger: no credential survives in free-text secret pairs' => function (): void {
+        $cases = [
+            'access_token: abc client_secret: private-credential' => ['abc', 'private-credential'],
+            'Authorization: Basic dXNlcjpwYXNz' => ['dXNlcjpwYXNz'],
+            'authorization=Basic dXNlcjpwYXNz' => ['dXNlcjpwYXNz'],
+            'authorization=Bearer abc.def' => ['abc.def'],
+            'token=abc&secret=def' => ['abc', 'def'],
+            '{"note":"password: hunter2 next"}' => ['hunter2'],
+        ];
+        foreach ($cases as $text => $credentials) {
             $clean = Logger::redact_text($text);
-            assert_true(strpos($clean, 'dXNlcjpwYXNz') === false, $clean);
+            foreach ($credentials as $credential) {
+                assert_true(strpos($clean, $credential) === false, "{$text} -> {$clean}");
+            }
         }
     },
     'logger: one line per event, prefixed with order and trace, at the given level' => function () use ($capture): void {

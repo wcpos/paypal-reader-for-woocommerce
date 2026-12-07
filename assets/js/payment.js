@@ -34,7 +34,9 @@
       .replace(/Bearer\s+[\w.~+/-]+=*/gi, 'Bearer [redacted]')
       .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[redacted]')
       .replace(/((?:wss?|https?):\/\/[^\s"'?#]+)[?#][^\s"']*/gi, '$1?[redacted]')
-      .replace(/("?(?:[\w-]*(?:token|secret|assertion|password|nonce|order_?key|api_?key|jwt)[\w-]*|authorization)"?\s*[:=]\s*)("[^"]*"?|(?:[A-Za-z]+\s+)?[^\s",&}]+)/gi, '$1"[redacted]"');
+      .replace(/("?[\w-]*(?:token|secret|assertion|password|nonce|order_?key|api_?key|jwt)[\w-]*"?\s*[:=]\s*)("[^"]*"?|[^\s",&}]+)/gi, '$1"[redacted]"')
+      // Only an Authorization value leads with a scheme word (`Basic …`); on other keys that word may be the next key.
+      .replace(/("?authorization"?\s*[:=]\s*)("[^"]*"?|(?:[A-Za-z]+\s+)?[^\s",&}]+)/gi, '$1"[redacted]"');
   }
 
   /** Secret keys lose their values at any depth; JSON text is redacted by key, other text is scrubbed. */

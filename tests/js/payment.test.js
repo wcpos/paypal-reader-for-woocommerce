@@ -418,18 +418,28 @@ test('a refused beacon posts the buffered trace through fetch', async () => {
   for (const event of ['start', 'ws_connect', 'ws_open', 'ws_sent', 'ws_received']) assert.ok(events.includes(event), events.join(', '));
 });
 
-test('an Authorization value with a scheme word is traced without its credential', async () => {
+test('no credential survives in free-text secret pairs a reader sends', async () => {
+  const cases = [
+    ['access_token: abc client_secret: private-credential', ['abc', 'private-credential']],
+    ['Authorization: Basic dXNlcjpwYXNz', ['dXNlcjpwYXNz']],
+    ['authorization=Basic dXNlcjpwYXNz', ['dXNlcjpwYXNz']],
+    ['authorization=Bearer abc.def', ['abc.def']],
+    ['token=abc&secret=def', ['abc', 'def']],
+    ['{"note":"password: hunter2 next"}', ['hunter2']],
+  ];
   const { nodes, state } = await panel();
   const socket = await startAndRequestPayment(nodes, state);
-  socket.listeners.message({ data: 'Authorization: Basic dXNlcjpwYXNz' });
-  socket.listeners.message({ data: 'authorization=Basic dXNlcjpwYXNz' });
+  for (const [text] of cases) socket.listeners.message({ data: text });
   socket.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'COMPLETED', resultPayload: {} });
   await settle();
   await settle();
 
-  const text = JSON.stringify(traceEntries(state));
-  assert.ok(text.includes('Authorization'), 'The raw messages are traced.');
-  assert.ok(!text.includes('dXNlcjpwYXNz'), text);
+  // Received: STATUS_RESPONSE, then the cases in order, then the result.
+  const received = traceEntries(state).filter((entry) => entry.event === 'ws_received').slice(1, 1 + cases.length);
+  assert.equal(received.length, cases.length);
+  cases.forEach(([text, credentials], i) => {
+    for (const credential of credentials) assert.ok(!received[i].detail.includes(credential), `${text} -> ${received[i].detail}`);
+  });
 });
 
 test('a cancel that fails after a new start is traced under the cancelled attempt', async () => {
