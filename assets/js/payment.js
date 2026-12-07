@@ -306,7 +306,10 @@
     socket.addEventListener('error', () => {
       record('ws_error', { readyState: ws.readyState }, attemptTrace);
       flushTrace();
-      setStatus(strings.paymentFailed || 'Payment failed.');
+      // A late error of an earlier socket must not reset the current attempt.
+      if (socket !== ws) return;
+      // The reader may still take the card after the browser loses the socket.
+      setStatus(strings.connectionLost || 'Connection to the reader was lost. The card may still be charged: check the reader before you start again.');
       resetButtons();
     });
 

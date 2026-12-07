@@ -214,6 +214,7 @@ class Gateway extends \WC_Payment_Gateway {
                     'paymentComplete'   => __('Payment complete. Submitting order…', 'paypal-reader-for-woocommerce'),
                     'paymentCanceled'   => __('Payment canceled.', 'paypal-reader-for-woocommerce'),
                     'paymentFailed'     => __('Payment failed.', 'paypal-reader-for-woocommerce'),
+                    'connectionLost'    => __('Connection to the reader was lost. The card may still be charged: check the reader before you start again.', 'paypal-reader-for-woocommerce'),
                     'selectReader'      => __('Select a reader first.', 'paypal-reader-for-woocommerce'),
                 ],
             ]

@@ -35,6 +35,8 @@ class FakeSocket {
   holdClose() { this.closeHeld = true; }
   finishClose() { this.readyState = 3; if (this.listeners.close) this.listeners.close(); }
   open() { this.readyState = 1; this.listeners.open(); }
+  // The connection fails: the browser fires error on the socket.
+  fail() { if (this.listeners.error) this.listeners.error(); }
   // The connection ends from the far side, with no payment result.
   drop() { this.readyState = 3; if (this.listeners.close) this.listeners.close(); }
   // A browser delivers no message to a socket that is closing or closed.
@@ -463,4 +465,44 @@ test('a cancel that fails after a new start is traced under the cancelled attemp
     .filter((body) => JSON.parse(body.get('entries')).some((entry) => entry.event === 'ajax_failed'))
     .map((body) => body.get('internal_trace_id'));
   assert.deepEqual(failedUnder, ['trace-1']);
+});
+
+const CONNECTION_LOST = 'Connection to the reader was lost. The card may still be charged: check the reader before you start again.';
+
+test('a socket error says the connection was lost and the card may still be charged', async () => {
+  const { nodes, state } = await panel();
+  const socket = await startAndRequestPayment(nodes, state);
+  socket.fail();
+  await settle();
+
+  assert.equal(nodes.status.textContent, CONNECTION_LOST);
+  assert.equal(nodes.start.disabled, false, 'The buttons are reset as before.');
+  assert.equal(nodes.cancel.disabled, true);
+});
+
+test('an ERROR_RESPONSE from the reader still shows the failure with its reason', async () => {
+  const { nodes, state } = await panel();
+  const socket = await startAndRequestPayment(nodes, state);
+  socket.receive('ERROR_RESPONSE', { reason: 'READER_BUSY' });
+  await settle();
+
+  assert.equal(nodes.status.textContent, 'Payment failed. (READER_BUSY)');
+});
+
+test('a late error from an old socket leaves the new attempt\'s status and buttons alone', async () => {
+  const { nodes, state } = await panel();
+  const first = await startAndRequestPayment(nodes, state);
+  first.holdClose();
+  first.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'CANCELED' });
+  await settle();
+  const second = await startAndRequestPayment(nodes, state);
+  const status = nodes.status.textContent;
+
+  first.fail();
+  await settle();
+
+  assert.equal(nodes.status.textContent, status);
+  assert.equal(nodes.start.disabled, true, 'Start stays disabled while the new payment runs.');
+  assert.equal(nodes.cancel.disabled, false);
+  assert.equal(second.readyState, 1);
 });
