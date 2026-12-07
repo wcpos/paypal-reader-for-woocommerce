@@ -19,6 +19,59 @@
   let socket = null;
   let starts = 0; // incremented by every Start; a cancel answer is stale once a new start has happened
 
+  // ---- Reader trace: socket events and AJAX failures, posted to the WooCommerce log ----
+  // 20 entries of at most 2 KB stay under the 64 KB a keepalive fetch or beacon may carry; the server takes 20 per post.
+  const TRACE_BATCH = 20;
+  const TRACE_DETAIL_MAX = 2000;
+  const SECRET_KEY = /token|secret|assertion|password|nonce|^authorization$|order_?key|api_?key|jwt/i;
+  let trace = [];
+  let traceId = '';
+
+  function scrub(text) {
+    return String(text)
+      .replace(/Bearer\s+[\w.~+/-]+=*/gi, 'Bearer [redacted]')
+      .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[redacted]')
+      .replace(/((?:wss?|https?):\/\/[^\s"'?#]+)[?#][^\s"']*/gi, '$1?[redacted]')
+      .replace(/("?(?:[\w-]*(?:token|secret|assertion|password|nonce|order_?key|api_?key|jwt)[\w-]*|authorization)"?\s*[:=]\s*)("[^"]*"?|[^\s",&}]+)/gi, '$1"[redacted]"');
+  }
+
+  /** Secret keys lose their values at any depth; JSON text is redacted by key, other text is scrubbed. */
+  function redact(value, depth) {
+    depth = depth || 0;
+    if (typeof value === 'string') {
+      let parsed = null;
+      try { parsed = JSON.parse(value); } catch (e) { /* not JSON */ }
+      return parsed && typeof parsed === 'object' ? JSON.stringify(redact(parsed, depth + 1)) : scrub(value);
+    }
+    if (!value || typeof value !== 'object') return value;
+    if (depth > 12) return '[too deep]';
+    const clean = Array.isArray(value) ? [] : {};
+    Object.keys(value).forEach((key) => {
+      clean[key] = SECRET_KEY.test(key) ? '[redacted]' : redact(value[key], depth + 1);
+    });
+    return clean;
+  }
+
+  function record(event, detail) {
+    try {
+      let text = redact(detail === undefined ? '' : detail);
+      if (typeof text !== 'string') text = JSON.stringify(text);
+      trace.push({ at: new Date().toISOString(), event: event, detail: text.slice(0, TRACE_DETAIL_MAX) });
+      if (trace.length >= TRACE_BATCH) flushTrace();
+    } catch (e) { /* logging never breaks a payment */ }
+  }
+
+  /** Fire-and-forget: never awaited by the payment flow, every failure swallowed. */
+  function flushTrace(beacon) {
+    try {
+      if (!trace.length) return;
+      const body = params('paypal_reader_log', { internal_trace_id: traceId, entries: JSON.stringify(trace.splice(0, TRACE_BATCH)) });
+      if (beacon && typeof navigator !== 'undefined' && navigator.sendBeacon && navigator.sendBeacon(config.ajaxUrl, body)) return;
+      const headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
+      Promise.resolve(fetch(config.ajaxUrl, { method: 'POST', credentials: 'same-origin', keepalive: true, headers: headers, body: body.toString() })).catch(() => {});
+    } catch (e) { /* logging never breaks a payment */ }
+  }
+
   function log(message) {
     if (!logNode) return;
     logNode.textContent += `[${new Date().toLocaleTimeString()}] ${message}\n`;
@@ -32,14 +85,25 @@
     log(message);
   }
 
-  async function request(action, extra) {
-    const body = new URLSearchParams(Object.assign({
+  function params(action, extra) {
+    return new URLSearchParams(Object.assign({
       action: action,
       nonce: config.nonce,
       order_id: String(config.orderId),
       order_key: config.orderKey,
       cashier_token: config.cashierToken || '',
     }, extra || {}));
+  }
+
+  function request(action, extra) {
+    return post(action, extra).catch((error) => {
+      record('ajax_failed', { action: action, error: error && error.message });
+      throw error;
+    });
+  }
+
+  async function post(action, extra) {
+    const body = params(action, extra);
 
     const response = await fetch(config.ajaxUrl, {
       method: 'POST',
@@ -160,8 +224,10 @@
 
   function sendSocket(message) {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
+      record('ws_send_skipped', message.messageType);
       return;
     }
+    record('ws_sent', message);
     socket.send(JSON.stringify(message));
   }
 
@@ -177,32 +243,42 @@
       setStatus(error.message || strings.paymentFailed || 'Payment failed.');
       resetButtons();
     }
+    flushTrace();
   }
 
   function openZettleSocket(session) {
     closeSocket();
     setStatus(strings.connectingReader || 'Connecting to reader…');
 
+    traceId = session.internalTraceId || '';
+    record('ws_connect', { url: session.wsUrl, linkId: session.linkId, amount: session.amount, currency: session.currency });
     const ws = new WebSocket(session.wsUrl);
     socket = ws;
 
     socket.addEventListener('open', () => {
+      record('ws_open');
       // Query the reader state; PAYMENT_REQUEST should only be sent once
       // the reader reports READY.
       sendSocket({ messageType: 'STATUS_REQUEST' });
     });
 
     socket.addEventListener('error', () => {
+      record('ws_error', { readyState: ws.readyState });
+      flushTrace();
       setStatus(strings.paymentFailed || 'Payment failed.');
       resetButtons();
     });
 
-    socket.addEventListener('close', () => {
+    socket.addEventListener('close', (event) => {
+      const closed = event || {};
+      record('ws_close', { code: closed.code, reason: closed.reason, wasClean: closed.wasClean, current: socket === ws });
+      flushTrace();
       // A late close of an earlier socket must not clear the current one.
       if (socket === ws) socket = null;
     });
 
     socket.addEventListener('message', (event) => {
+      record('ws_received', event.data);
       let message;
       try {
         message = JSON.parse(event.data);
@@ -260,6 +336,7 @@
             setStatus(`${strings.paymentFailed || 'Payment failed.'} (${reason})`);
             resetButtons();
           }
+          flushTrace();
           break;
         }
 
@@ -269,10 +346,12 @@
           setStatus(`${strings.paymentFailed || 'Payment failed.'} (${reason})`);
           closeSocket();
           resetButtons();
+          flushTrace();
           break;
         }
 
         default:
+          record('ws_unknown_type', type);
           log(`Message: ${type}`);
       }
     });
@@ -295,6 +374,7 @@
           throw new Error(strings.selectReader || 'Select a reader first.');
         }
         starts++;
+        record('start', { reader: selectedReaderId, transport: transport });
         startButton.disabled = true;
         if (cancelButton) cancelButton.disabled = false;
 
@@ -312,6 +392,7 @@
 
   if (cancelButton) {
     cancelButton.addEventListener('click', async () => {
+      record('cancel', { socketOpen: !!(socket && socket.readyState === WebSocket.OPEN) });
       try {
         if (transport === 'zettle-ws' && socket && socket.readyState === WebSocket.OPEN) {
           sendSocket({ messageType: 'CANCEL_PAYMENT_REQUEST' });
@@ -331,9 +412,15 @@
         }
       } catch (error) {
         setStatus(error.message);
+      } finally {
+        flushTrace();
       }
     });
   }
+
+  try {
+    if (typeof window.addEventListener === 'function') window.addEventListener('pagehide', () => flushTrace(true));
+  } catch (e) { /* logging never breaks a payment */ }
 
   loadReaders().catch((error) => setStatus(error.message));
 }());

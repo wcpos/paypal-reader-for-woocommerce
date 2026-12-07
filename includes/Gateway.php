@@ -15,7 +15,8 @@ class Gateway extends \WC_Payment_Gateway {
     public function __construct() {
         $this->id                 = 'paypal_reader_for_woocommerce';
         $this->method_title       = __('PayPal Reader', 'paypal-reader-for-woocommerce');
-        $this->method_description = __('Accept in-person card payments using a PayPal Reader (Zettle).', 'paypal-reader-for-woocommerce');
+        $this->method_description = __('Accept in-person card payments using a PayPal Reader (Zettle).', 'paypal-reader-for-woocommerce')
+            . ' ' . __('Troubleshooting: every reader payment is logged in WooCommerce → Status → Logs, source paypal-reader-for-woocommerce.', 'paypal-reader-for-woocommerce');
         $this->has_fields         = true;
 
         $this->init_form_fields();
@@ -295,6 +296,7 @@ class Gateway extends \WC_Payment_Gateway {
     public function process_payment($order_id): array {
         $order = wc_get_order($order_id);
         if (!$order) {
+            Logger::warning('process_payment refused: no such order', ['order_id' => (int) $order_id]);
             wc_add_notice(__('Invalid order.', 'paypal-reader-for-woocommerce'), 'error');
             return ['result' => 'failure'];
         }
@@ -311,12 +313,15 @@ class Gateway extends \WC_Payment_Gateway {
             return true;
         });
 
+        $log = ['order_id' => (int) $order->get_id()];
         if ($result === 'busy' || is_wp_error($result)) {
+            Logger::warning('process_payment refused: ' . ($result === 'busy' ? 'another request holds the order lock' : $result->get_error_message()), $log);
             wc_add_notice($result === 'busy' ? __('Another request is updating this order. Try placing it again in a moment.', 'paypal-reader-for-woocommerce') : $result->get_error_message(), 'error');
             return ['result' => 'failure'];
         }
 
         // 'completed', or 'already_paid' when another request completed it first.
+        Logger::info('process_payment: WCPOS Pro completion result', $log + ['result' => $result]);
         return [
             'result' => 'success',
             'redirect' => $this->get_return_url($order),

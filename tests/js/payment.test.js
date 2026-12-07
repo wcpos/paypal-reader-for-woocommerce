@@ -43,8 +43,11 @@ class FakeSocket {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-/** Load the panel and wait for its reader list. `holdCancel` keeps the cancel request unanswered until released. */
-async function panel({ holdCancel = false } = {}) {
+/**
+ * Load the panel and wait for its reader list. `holdCancel` keeps the cancel request unanswered until released;
+ * `logPost` makes the trace log post 'reject' or 'hang' forever.
+ */
+async function panel({ holdCancel = false, logPost = 'ok' } = {}) {
   const nodes = { status: element(), readers: element(), log: element(), start: element(), cancel: element() };
   const root = {
     querySelector(selector) {
@@ -57,7 +60,7 @@ async function panel({ holdCancel = false } = {}) {
       }[selector];
     },
   };
-  const state = { posted: [], placeOrderClicks: 0, sockets: [], releaseCancel: null };
+  const state = { posted: [], bodies: [], placeOrderClicks: 0, sockets: [], releaseCancel: null };
   const document = {
     querySelector(selector) {
       if (selector === '.paypal-reader-terminal') return root;
@@ -68,13 +71,16 @@ async function panel({ holdCancel = false } = {}) {
   };
   const answers = {
     paypal_reader_get_readers: { mode: 'live', transport: 'zettle-ws', readers: [{ id: 'link-1', label: 'Front till' }] },
-    paypal_reader_start_payment: { wsUrl: 'wss://reader.test/s', accessToken: 't', internalTraceId: 'trace', amount: 1000, currency: 'USD' },
+    paypal_reader_start_payment: { wsUrl: 'wss://reader.test/s?ticket=secret-ticket', accessToken: 'secret-access-token', internalTraceId: 'trace', amount: 1000, currency: 'USD' },
     paypal_reader_cancel_payment: { state: 'canceled' },
     paypal_reader_confirm_payment: { state: 'completed' },
   };
   async function fetch(url, options) {
     const action = new URLSearchParams(options.body).get('action');
     state.posted.push(action);
+    state.bodies.push(new URLSearchParams(options.body));
+    if (action === 'paypal_reader_log' && logPost === 'reject') throw new Error('log post failed');
+    if (action === 'paypal_reader_log' && logPost === 'hang') await new Promise(() => {});
     if (action === 'paypal_reader_cancel_payment' && holdCancel) {
       await new Promise((resolve) => { state.releaseCancel = resolve; });
     }
@@ -249,4 +255,67 @@ test('current behaviour: a COMPLETED result after the cancel was answered is not
   assert.equal(state.posted.includes('paypal_reader_confirm_payment'), false);
   assert.equal(state.placeOrderClicks, 0);
   assert.equal(nodes.start.disabled, false);
+});
+
+/** Every trace entry the panel posted to the log endpoint, in order. */
+function traceEntries(state) {
+  return state.bodies
+    .filter((body) => body.get('action') === 'paypal_reader_log')
+    .flatMap((body) => JSON.parse(body.get('entries')));
+}
+
+test('a payment attempt posts its reader trace, sent and received messages included, secrets redacted', async () => {
+  const { nodes, state } = await panel();
+  const socket = await startAndRequestPayment(nodes, state);
+  socket.receive('SOMETHING_NEW', { accessToken: 'secret-from-reader', detail: 'unknown shape' });
+  socket.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'COMPLETED', resultPayload: { CARD_PAYMENT_UUID: 'u-1' } });
+  await settle();
+  await settle();
+
+  const logPosts = state.bodies.filter((body) => body.get('action') === 'paypal_reader_log');
+  assert.ok(logPosts.length >= 1, 'The trace is posted.');
+  for (const body of logPosts) {
+    assert.equal(body.get('internal_trace_id'), 'trace');
+    assert.equal(body.get('nonce'), 'n', 'The log post carries the till guard fields.');
+    assert.equal(body.get('order_key'), 'k');
+  }
+  const entries = traceEntries(state);
+  const events = entries.map((entry) => entry.event);
+  for (const event of ['start', 'ws_connect', 'ws_open', 'ws_sent', 'ws_received', 'ws_unknown_type', 'ws_close']) {
+    assert.ok(events.includes(event), `${event} is traced: ${events.join(', ')}`);
+  }
+  const text = JSON.stringify(entries);
+  for (const sent of ['STATUS_REQUEST', 'PAYMENT_REQUEST', 'STATUS_RESPONSE', 'SOMETHING_NEW', 'unknown shape', 'u-1', 'wss://reader.test/s']) {
+    assert.ok(text.includes(sent), `${sent} is in the trace`);
+  }
+  for (const secret of ['secret-access-token', 'secret-ticket', 'secret-from-reader']) {
+    assert.ok(!text.includes(secret), `${secret} must be redacted`);
+  }
+  assert.equal(state.placeOrderClicks, 1);
+});
+
+test('a failing or hanging log post does not change the payment outcome', async () => {
+  for (const logPost of ['reject', 'hang']) {
+    const { nodes, state } = await panel({ logPost });
+    const socket = await startAndRequestPayment(nodes, state);
+    assert.deepEqual(socket.sent, ['STATUS_REQUEST', 'PAYMENT_REQUEST']);
+    socket.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'COMPLETED', resultPayload: {} });
+    await settle();
+    await settle();
+
+    assert.ok(state.posted.includes('paypal_reader_log'), `${logPost}: the trace post was attempted`);
+    assert.ok(state.posted.includes('paypal_reader_confirm_payment'), `${logPost}: the result is confirmed`);
+    assert.equal(state.placeOrderClicks, 1, `${logPost}: the order is submitted`);
+  }
+});
+
+test('a cancel posts the trace with the socket close', async () => {
+  const { nodes, state } = await panel();
+  await startAndRequestPayment(nodes, state);
+  await nodes.cancel.listeners.click();
+  await settle();
+
+  const events = traceEntries(state).map((entry) => entry.event);
+  assert.ok(events.includes('cancel'), events.join(', '));
+  assert.ok(events.includes('ws_close'), events.join(', '));
 });
