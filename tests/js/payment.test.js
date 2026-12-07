@@ -47,7 +47,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
  * Load the panel and wait for its reader list. `holdCancel` keeps the cancel request unanswered until released;
  * `logPost` makes the trace log post 'reject' or 'hang' forever.
  */
-async function panel({ holdCancel = false, logPost = 'ok' } = {}) {
+async function panel({ holdCancel = false, logPost = 'ok', traces = null } = {}) {
   const nodes = { status: element(), readers: element(), log: element(), start: element(), cancel: element() };
   const root = {
     querySelector(selector) {
@@ -60,7 +60,7 @@ async function panel({ holdCancel = false, logPost = 'ok' } = {}) {
       }[selector];
     },
   };
-  const state = { posted: [], bodies: [], placeOrderClicks: 0, sockets: [], releaseCancel: null };
+  const state = { posted: [], bodies: [], raw: [], placeOrderClicks: 0, sockets: [], releaseCancel: null };
   const document = {
     querySelector(selector) {
       if (selector === '.paypal-reader-terminal') return root;
@@ -79,12 +79,14 @@ async function panel({ holdCancel = false, logPost = 'ok' } = {}) {
     const action = new URLSearchParams(options.body).get('action');
     state.posted.push(action);
     state.bodies.push(new URLSearchParams(options.body));
+    state.raw.push({ action, body: options.body });
     if (action === 'paypal_reader_log' && logPost === 'reject') throw new Error('log post failed');
     if (action === 'paypal_reader_log' && logPost === 'hang') await new Promise(() => {});
     if (action === 'paypal_reader_cancel_payment' && holdCancel) {
       await new Promise((resolve) => { state.releaseCancel = resolve; });
     }
-    return { json: async () => ({ success: true, data: answers[action] }) };
+    const data = action === 'paypal_reader_start_payment' && traces ? Object.assign({}, answers[action], { internalTraceId: traces.shift() }) : answers[action];
+    return { json: async () => ({ success: true, data: data }) };
   }
   function WebSocket(url) { return new FakeSocket(url, state.sockets); }
   WebSocket.OPEN = 1;
@@ -275,7 +277,9 @@ test('a payment attempt posts its reader trace, sent and received messages inclu
   const logPosts = state.bodies.filter((body) => body.get('action') === 'paypal_reader_log');
   assert.ok(logPosts.length >= 1, 'The trace is posted.');
   for (const body of logPosts) {
-    assert.equal(body.get('internal_trace_id'), 'trace');
+    const socketEvents = JSON.parse(body.get('entries')).some((entry) => entry.event.startsWith('ws_'));
+    // Start is recorded before the session exists, so it carries no trace id.
+    assert.equal(body.get('internal_trace_id'), socketEvents ? 'trace' : '');
     assert.equal(body.get('nonce'), 'n', 'The log post carries the till guard fields.');
     assert.equal(body.get('order_key'), 'k');
   }
@@ -332,4 +336,47 @@ test('a cancel posts the trace with the socket close', async () => {
   const events = traceEntries(state).map((entry) => entry.event);
   assert.ok(events.includes('cancel'), events.join(', '));
   assert.ok(events.includes('ws_close'), events.join(', '));
+});
+
+test('an old socket\'s late close is posted under its own attempt\'s trace id', async () => {
+  const { nodes, state } = await panel({ traces: ['trace-1', 'trace-2'] });
+  const first = await startAndRequestPayment(nodes, state);
+  first.holdClose();
+  first.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'CANCELED' });
+  await settle();
+  await nodes.start.listeners.click();
+  await settle();
+  const second = state.sockets[1];
+  second.open();
+  await settle();
+
+  first.finishClose();
+  second.receive('STATUS_RESPONSE', { readerState: 'READY' });
+  await settle();
+
+  const posts = state.bodies.filter((body) => body.get('action') === 'paypal_reader_log');
+  const tracesOf = (match) => posts
+    .filter((body) => JSON.parse(body.get('entries')).some(match))
+    .map((body) => body.get('internal_trace_id'));
+  assert.deepEqual(tracesOf((entry) => entry.event === 'ws_close' && JSON.parse(entry.detail).current === false), ['trace-1']);
+  assert.deepEqual(tracesOf((entry) => entry.event === 'ws_open'), ['trace-1', 'trace-2']);
+  assert.deepEqual(second.sent, ['STATUS_REQUEST', 'PAYMENT_REQUEST']);
+});
+
+test('every trace post stays under the byte limit and no entry is lost', async () => {
+  const { nodes, state } = await panel();
+  const socket = await startAndRequestPayment(nodes, state);
+  const stage = '\u4e2d'.repeat(1800);
+  for (let i = 0; i < 20; i++) socket.receive('PAYMENT_PROGRESS', { progressName: stage, step: i });
+  socket.receive('PAYMENT_RESULT_RESPONSE', { resultStatus: 'COMPLETED', resultPayload: {} });
+  await settle();
+  await settle();
+
+  const logs = state.raw.filter((post) => post.action === 'paypal_reader_log');
+  for (const post of logs) assert.ok(post.body.length <= 60000, `A trace post of ${post.body.length} bytes is over the limit.`);
+  const steps = traceEntries(state)
+    .filter((entry) => entry.event === 'ws_received' && entry.detail.includes('PAYMENT_PROGRESS'))
+    .map((entry) => JSON.parse(entry.detail).messagePayload.step);
+  assert.deepEqual(steps, Array.from({ length: 20 }, (_, i) => i));
+  assert.equal(state.placeOrderClicks, 1);
 });

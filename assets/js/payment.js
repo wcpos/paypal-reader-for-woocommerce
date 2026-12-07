@@ -20,9 +20,11 @@
   let starts = 0; // incremented by every Start; a cancel answer is stale once a new start has happened
 
   // ---- Reader trace: socket events and AJAX failures, posted to the WooCommerce log ----
-  // 20 entries of at most 2 KB stay under the 64 KB a keepalive fetch or beacon may carry; the server takes 20 per post.
-  const TRACE_BATCH = 20;
+  const TRACE_BATCH = 20; // the server writes at most 20 entries per post (AjaxHandler::LOG_MAX_ENTRIES)
   const TRACE_DETAIL_MAX = 2000;
+  // A keepalive fetch or beacon is refused over 64 KiB in flight; the form-encoded body is ASCII, so its length is its bytes.
+  const TRACE_BODY_MAX = 60000;
+  let keepaliveBytes = 0;
   const SECRET_KEY = /token|secret|assertion|password|nonce|^authorization$|order_?key|api_?key|jwt/i;
   let trace = [];
   let traceId = '';
@@ -52,23 +54,51 @@
     return clean;
   }
 
-  function record(event, detail) {
+  /** `attemptTrace` is the trace id of the attempt that produced the event, fixed now; by default the current one. */
+  function record(event, detail, attemptTrace) {
     try {
       let text = redact(detail === undefined ? '' : detail);
       if (typeof text !== 'string') text = JSON.stringify(text);
-      trace.push({ at: new Date().toISOString(), event: event, detail: text.slice(0, TRACE_DETAIL_MAX) });
+      const entry = { at: new Date().toISOString(), event: event, detail: text.slice(0, TRACE_DETAIL_MAX) };
+      trace.push({ id: attemptTrace === undefined ? traceId : attemptTrace, entry: entry });
       if (trace.length >= TRACE_BATCH) flushTrace();
     } catch (e) { /* logging never breaks a payment */ }
   }
 
+  function traceBody(id, entries) {
+    return params('paypal_reader_log', { internal_trace_id: id, entries: JSON.stringify(entries) }).toString();
+  }
+
   /** Fire-and-forget: never awaited by the payment flow, every failure swallowed. */
+  function sendTrace(body, beacon) {
+    if (beacon && typeof navigator !== 'undefined' && navigator.sendBeacon && navigator.sendBeacon(config.ajaxUrl, body)) return;
+    const keepalive = keepaliveBytes + body.length <= TRACE_BODY_MAX; // over the quota, a plain fetch still arrives
+    if (keepalive) keepaliveBytes += body.length;
+    const headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
+    new Promise((resolve) => resolve(fetch(config.ajaxUrl, { method: 'POST', credentials: 'same-origin', keepalive: keepalive, headers: headers, body: body })))
+      .catch(() => {}).then(() => { if (keepalive) keepaliveBytes -= body.length; });
+  }
+
+  /** One post per trace id, each body at most TRACE_BODY_MAX bytes and TRACE_BATCH entries. */
   function flushTrace(beacon) {
     try {
-      if (!trace.length) return;
-      const body = params('paypal_reader_log', { internal_trace_id: traceId, entries: JSON.stringify(trace.splice(0, TRACE_BATCH)) });
-      if (beacon && typeof navigator !== 'undefined' && navigator.sendBeacon && navigator.sendBeacon(config.ajaxUrl, body)) return;
-      const headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
-      Promise.resolve(fetch(config.ajaxUrl, { method: 'POST', credentials: 'same-origin', keepalive: true, headers: headers, body: body.toString() })).catch(() => {});
+      while (trace.length) {
+        const id = trace[0].id;
+        const mine = trace.filter((item) => item.id === id).map((item) => item.entry);
+        trace = trace.filter((item) => item.id !== id);
+        let batch = [];
+        mine.forEach((entry) => {
+          for (let size = traceBody(id, [entry]).length; size > TRACE_BODY_MAX && entry.detail; size = traceBody(id, [entry]).length) {
+            entry.detail = entry.detail.slice(0, Math.floor(entry.detail.length * TRACE_BODY_MAX / size) - 1);
+          }
+          if (batch.length && (batch.length >= TRACE_BATCH || traceBody(id, batch.concat([entry])).length > TRACE_BODY_MAX)) {
+            sendTrace(traceBody(id, batch), beacon);
+            batch = [];
+          }
+          batch.push(entry);
+        });
+        if (batch.length) sendTrace(traceBody(id, batch), beacon);
+      }
     } catch (e) { /* logging never breaks a payment */ }
   }
 
@@ -251,25 +281,26 @@
     setStatus(strings.connectingReader || 'Connecting to reader…');
 
     traceId = session.internalTraceId || '';
+    const attemptTrace = traceId; // this socket's events belong to this attempt, even after a new one starts
     // Scheme and host only: the session ticket may sit anywhere in the WebSocket URL.
     let wsHost = '';
     try {
       const parts = /^([a-z][\w+.-]*:\/\/)(?:[^/?#@]*@)?([^/?#]*)/i.exec(String(session.wsUrl));
       wsHost = parts ? parts[1] + parts[2] : '';
     } catch (e) { /* logging never breaks a payment */ }
-    record('ws_connect', { host: wsHost, linkId: session.linkId, amount: session.amount, currency: session.currency });
+    record('ws_connect', { host: wsHost, linkId: session.linkId, amount: session.amount, currency: session.currency }, attemptTrace);
     const ws = new WebSocket(session.wsUrl);
     socket = ws;
 
     socket.addEventListener('open', () => {
-      record('ws_open');
+      record('ws_open', undefined, attemptTrace);
       // Query the reader state; PAYMENT_REQUEST should only be sent once
       // the reader reports READY.
       sendSocket({ messageType: 'STATUS_REQUEST' });
     });
 
     socket.addEventListener('error', () => {
-      record('ws_error', { readyState: ws.readyState });
+      record('ws_error', { readyState: ws.readyState }, attemptTrace);
       flushTrace();
       setStatus(strings.paymentFailed || 'Payment failed.');
       resetButtons();
@@ -277,14 +308,14 @@
 
     socket.addEventListener('close', (event) => {
       const closed = event || {};
-      record('ws_close', { code: closed.code, reason: closed.reason, wasClean: closed.wasClean, current: socket === ws });
+      record('ws_close', { code: closed.code, reason: closed.reason, wasClean: closed.wasClean, current: socket === ws }, attemptTrace);
       flushTrace();
       // A late close of an earlier socket must not clear the current one.
       if (socket === ws) socket = null;
     });
 
     socket.addEventListener('message', (event) => {
-      record('ws_received', event.data);
+      record('ws_received', event.data, attemptTrace);
       let message;
       try {
         message = JSON.parse(event.data);
@@ -357,7 +388,7 @@
         }
 
         default:
-          record('ws_unknown_type', type);
+          record('ws_unknown_type', type, attemptTrace);
           log(`Message: ${type}`);
       }
     });
@@ -380,6 +411,7 @@
           throw new Error(strings.selectReader || 'Select a reader first.');
         }
         starts++;
+        traceId = ''; // the new attempt has no trace id until its session opens
         record('start', { reader: selectedReaderId, transport: transport });
         startButton.disabled = true;
         if (cancelButton) cancelButton.disabled = false;
